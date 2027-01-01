@@ -274,42 +274,8 @@ def test_guard_sentence_is_in_every_prompt_builder() -> None:
                     assert rules.split("\n")[-1] == f"- {GUARD}"
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "subagents"),
-    [
-        # Phase 263: 서브에이전트는 레시피 조사 하나뿐이다(가격 조사 서브에이전트 없음)
-        ({}, ["recipe_researcher"]),
-        ({"fridge_only": True}, ["recipe_researcher"]),
-        ({"fridge_only": False}, ["recipe_researcher"]),
-    ],
-)
-def test_guard_sentence_is_in_supervisor_and_subagent_prompts(
-    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any], subagents: list[str]
-) -> None:
-    import deepagents
-
-    captured: dict[str, Any] = {}
-
-    def fake_create(**kw: Any) -> str:
-        captured.update(kw)
-        return "agent"
-
-    monkeypatch.setattr(deepagents, "create_deep_agent", fake_create)
-    built = menu_agent.build_menu_supervisor(llm=object(), include_web_search=False, **kwargs)
-    assert built == "agent"
-    assert captured["system_prompt"].endswith(GUARD)
-    assert [s["name"] for s in captured["subagents"]] == subagents
-    for sub in captured["subagents"]:
-        assert sub["system_prompt"].endswith(GUARD)
-    # Phase 263: 총괄·서브에이전트 프롬프트에 가격 이야기가 없고, 금지 문장은 한 번만 마지막에 있다
-    texts = [captured["system_prompt"], *(s["system_prompt"] for s in captured["subagents"]),
-             *(s["description"] for s in captured["subagents"])]
-    for text in texts:
-        for gone in ("가격", "시세", "price_researcher", "nearby_mart_options",
-                     "online_shopping_options", "편의점"):
-            assert gone not in text, gone
-    assert captured["system_prompt"].count(GUARD) == 1
-    assert captured["tools"] == []
+# Phase 268: DeepAgents 총괄 에이전트·서브에이전트 프롬프트는 지웠다(그 프롬프트의 금지 문장 검사도
+# 없앴다). 남은 시스템 프롬프트(빠른 추천·등급)는 위에서 본다.
 
 
 def test_guard_sentence_and_markers_match_the_rust_server() -> None:

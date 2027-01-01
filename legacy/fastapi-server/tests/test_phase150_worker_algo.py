@@ -23,9 +23,9 @@ from app.schemas.menu_recommendation import (
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
-from app.services import menu_agent
 from app.services import menu_graph as mg
 from app.worker import WorkerRequest
+from tests.graph_helpers import graph_from_supervisor
 
 # Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
 pytestmark = pytest.mark.usefixtures("no_partial_fill")
@@ -420,7 +420,7 @@ def test_graph_regenerates_with_cook_time_and_mix_feedback() -> None:
         ]
     )
     sup = _ScriptedSupervisor([first, second])
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False)
     final = compiled.invoke(_graph_input(cooked_dish_types={"전": 3}))
     assert len(sup.prompts) == 2
     feedback = sup.prompts[1]
@@ -442,7 +442,7 @@ def test_graph_mix_feedback_alone_does_not_trigger_regenerate() -> None:
         ]
     )
     sup = _ScriptedSupervisor([soups])
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False)
     final = compiled.invoke(_graph_input())
     assert len(sup.prompts) == 1
     assert final["same_dish_type"] == "국물"

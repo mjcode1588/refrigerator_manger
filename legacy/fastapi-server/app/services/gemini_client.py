@@ -157,6 +157,8 @@ def _extract_text(payload: dict[str, Any]) -> str:
 
 
 def _extract_grounding(payload: dict[str, Any]) -> tuple[list[str], list[str]]:
+    # Phase 268: 출처 제목(`web.title`)은 읽지 않는다 — 페이지가 정하는 글이라 링크를 받아들이는
+    # 호스트를 정하는 데 쓸 수 없다(`menu_links.trusted_hosts` 는 출처 주소의 호스트만 본다).
     queries: list[str] = []
     urls: list[str] = []
     for candidate in payload.get("candidates") or []:

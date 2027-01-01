@@ -7,6 +7,8 @@ pub mod agent;
 // Phase 250: 실제 요리 목록에서 고르기
 pub mod dish_catalog;
 pub mod ingredient_match;
+// Phase 268: 고른 요리의 레시피 링크 찾기(질의·답 읽기·기억)
+pub mod links;
 pub mod llm;
 pub mod menu_history;
 pub mod quota;
@@ -41,6 +43,8 @@ pub struct AiServices {
     pub reservations: Arc<ReservationRegistry>,
     /// Phase 257: 요청마다 만든 응답 형식(`catalog_title`)을 거절한 제공자 기억(프로세스 전역, 30분).
     pub catalog_schema_guard: Arc<CatalogSchemaGuard>,
+    /// Phase 268: 목록의 요리 제목 → 찾은 레시피 링크 기억(프로세스 전역, 24시간·500개).
+    pub link_cache: Arc<links::LinkCache>,
     /// 가구별 추천 생성 직렬화 락 (일일 한도 검사 + RUNNING 기록 원자화).
     household_locks: std::sync::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// 테스트용 stub 출력 교체 (Python `_generate_stub_output` monkeypatch).
@@ -56,6 +60,7 @@ impl AiServices {
             py_worker: Arc::new(HttpPyWorker { http: http.clone() }),
             reservations: Arc::new(ReservationRegistry::default()),
             catalog_schema_guard: Arc::new(CatalogSchemaGuard::default()),
+            link_cache: Arc::new(links::LinkCache::default()),
             household_locks: std::sync::Mutex::new(HashMap::new()),
             stub_generator: None,
             settings,
@@ -86,6 +91,12 @@ impl AiServices {
     /// Phase 257: 테스트에서 시계를 바꾼 기억 장치를 넣는다.
     pub fn with_catalog_schema_guard(mut self, guard: Arc<CatalogSchemaGuard>) -> Self {
         self.catalog_schema_guard = guard;
+        self
+    }
+
+    /// Phase 268: 테스트에서 시계를 바꾼 링크 기억 장치를 넣는다.
+    pub fn with_link_cache(mut self, cache: Arc<links::LinkCache>) -> Self {
+        self.link_cache = cache;
         self
     }
 

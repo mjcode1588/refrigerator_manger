@@ -761,3 +761,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 265 — 앱: 조건 창의 `고급 설정` 접기를 없애고 `AI 엔진`을 바로 보임 | `TodayMenuScreen.kt` |
 | 2027-01-01 | Phase 267 — 빈자리를 후보로 채움(`partial_fill`), 목록 밖 이름 검사(`ingredient_pair`·`foreign_prefix`)와 변형 인정, 후보만 고르는 지시문·선택지, 후보 순서(대표·시간·계열), 요리 목록 452개·`known_dishes` 138개, 지시문의 재료 목록 줄임 | `dish_catalog.rs`, `dish_catalog.json`, `menu_history.rs`, `menu_graph.py` |
 | 2027-01-01 | Phase 269 — 앱: 대신 고른 메뉴에 `레시피에서 확인` 표시, 진행 문구를 쉬운 말로(모델 이름 숨김), 평가 줄을 요약 아래로, `AI 엔진` 선택은 전체 탭 설정의 `AI 추천 방식`으로 이동, `다른 메뉴 추천받기` | `TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt`, `Phase269Policies.kt` |
+| 2027-01-01 | Phase 268 — 후보가 있으면 합성 뒤에 최종 제목으로 검색해 링크를 서버가 붙임(이름 정확 일치, 허용 사이트 19곳), 링크 24시간 기억, 대신 고른 메뉴는 출처 표시 유지. 워커 그래프에 `attach_links` 노드, 깊은 단계·결정 모델 제거(본문 2.10·2.11 의 해당 설명은 더 해당하지 않음) | `links.rs`, `menu_links.py`, `menu_graph.py`, `agent.rs` |

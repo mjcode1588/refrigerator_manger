@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from app.core.config import settings
 from app.core.errors import AppError
@@ -14,12 +13,9 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationAgentOutput,
     MenuRecommendationRequest,
 )
-from app.services.menu_agent import (
-    build_menu_graph,
-    generate_menu_recommendation,
-    parse_supervisor_result,
-)
+from app.services.menu_agent import generate_menu_recommendation
 from tests.ai.conftest import make_sample_agent_output
+from tests.graph_helpers import graph_from_supervisor
 
 
 class _StubSupervisor:
@@ -48,7 +44,7 @@ def test_langgraph_stategraph_executes_all_nodes_and_verifies_output(
         matched_item_id=None,
     )
     stub_supervisor = _StubSupervisor({"structured_response": raw_output})
-    compiled = build_menu_graph(stub_supervisor, recursion_limit=11)
+    compiled = graph_from_supervisor(stub_supervisor, recursion_limit=11)
 
     # Verify expected nodes exist in the compiled LangGraph topology (Phase 146 node split)
     graph_nodes = set(compiled.get_graph().nodes.keys())
@@ -89,47 +85,6 @@ def test_langgraph_stategraph_executes_all_nodes_and_verifies_output(
     assert output.menus[0].estimated_missing_cost_nearby_krw is None
     assert output.menus[0].missing_ingredients[0].nearby_mart_options == []
     assert output.menus[0].estimated_missing_cost_online_krw is None
-
-
-def test_parse_supervisor_result_handles_all_four_response_formats() -> None:
-    sample = make_sample_agent_output()
-
-    # 1. Pydantic model instance
-    parsed_model = parse_supervisor_result({"structured_response": sample})
-    assert parsed_model.menus[0].title == sample.menus[0].title
-
-    # 2. Dict structured_response
-    parsed_dict = parse_supervisor_result(
-        {"structured_response": sample.model_dump(mode="json")}
-    )
-    assert parsed_dict.resolved_region == sample.resolved_region
-
-    # 3. Fallback JSON string in messages[-1].content
-    parsed_str = parse_supervisor_result(
-        {"messages": [AIMessage(content=sample.model_dump_json())]}
-    )
-    assert parsed_str.menus[0].recipe_source == "만개의레시피"
-
-    # 4. Fallback OpenAI Responses API multipart list[dict] content
-    parsed_parts = parse_supervisor_result(
-        {
-            "messages": [
-                AIMessage(
-                    content=[
-                        {"type": "text", "text": sample.model_dump_json()},
-                    ]
-                )
-            ]
-        }
-    )
-    assert len(parsed_parts.menus) == 1
-
-
-def test_parse_supervisor_result_raises_on_invalid_or_empty_payload() -> None:
-    with pytest.raises(ValueError):
-        parse_supervisor_result({"messages": []})
-    with pytest.raises(ValueError):
-        parse_supervisor_result({"messages": [AIMessage(content="not-valid-json")]})
 
 
 def test_live_mode_missing_api_key_raises_503(monkeypatch: pytest.MonkeyPatch) -> None:

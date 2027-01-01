@@ -2,8 +2,12 @@
 
 The Rust server (`server/`) stays the only public entry point: authentication, daily limits,
 quota routing/reservation, `ai_usage_logs` persistence and result verification all happen
-there. This worker only runs the LangGraph + DeepAgents pipeline that was not ported to Rust
+there. This worker only runs the LangGraph menu graph that was not ported to Rust
 (docs/03-features/05-ai-menu-recommendation.md section 2.6).
+
+Phase 268: 이름(`deepagents`)은 주소·함수 이름에 남은 옛 이름이다 — DeepAgents 총괄 에이전트는
+지웠고 워커는 LangGraph 그래프 하나(`menu_agent.run_menu_graph`)만 돌린다. 그래프의 마지막 노드
+(`attach_links`)가 고른 메뉴의 레시피 링크를 찾는다(Rust 는 워커 결과에 다시 검색하지 않는다).
 
 - `GET  /healthz` -> `{"status": "ok"}` (no token)
 - `POST /internal/v1/menu-agent/deepagents` (header `X-Worker-Token: <PY_AI_WORKER_TOKEN>`)
@@ -303,7 +307,7 @@ def _error_response(err: AppError, usage: list[dict[str, Any]]) -> JSONResponse:
 def run_deepagents(
     payload: WorkerRequest, received_at: float | None = None, request_id: str = "-"
 ) -> JSONResponse:
-    """Run `_run_live_langgraph_deepagent` on the Rust-reserved bucket (no re-routing).
+    """Run `menu_agent.run_menu_graph` on the Rust-reserved bucket (no re-routing).
 
     `received_at` (`time.monotonic()` at handler entry) anchors the deadline so time spent
     reading the body or waiting for a pool thread counts against it (Phase 87)."""
@@ -325,7 +329,7 @@ def run_deepagents(
     stage_holder = {"stage": "init"}
     started = time.perf_counter()
     try:
-        output = menu_agent._run_live_langgraph_deepagent(
+        output = menu_agent.run_menu_graph(
             inventory=[row.model_dump() for row in payload.inventory],
             request=payload.request,
             stage_holder=stage_holder,
@@ -333,6 +337,8 @@ def run_deepagents(
             forced_bucket=payload.bucket,
             # Rust가 verify_and_match_output을 다시 수행하므로 oEmbed 네트워크 검증은 생략
             verify_youtube=False,
+            # Phase 268: Rust 가 결과를 다시 정리한다(대신 만든 메뉴의 출처 표기는 그대로 보낸다)
+            rust_finishes=True,
             history={
                 "recent_menus": list(payload.recent_menus),
                 "recently_cooked": list(payload.recently_cooked),
@@ -431,9 +437,20 @@ def validate_worker_startup() -> None:
     logger.warning("PY_AI_WORKER_TOKEN is empty: worker token check disabled (local only)")
 
 
+def warn_ignored_settings() -> None:
+    """Phase 268: 받기는 하지만 더는 쓰지 않는 설정을 시작할 때 한 번 알린다."""
+    if settings.ai_decision_mode.strip().lower() not in ("", "rules"):
+        logger.warning(
+            "AI_DECISION_MODE=%s is ignored since Phase 268: the route is decided by the rule "
+            "table only (the decision model was removed)",
+            settings.ai_decision_mode.strip()[:20],
+        )
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     validate_worker_startup()
+    warn_ignored_settings()
     yield
 
 

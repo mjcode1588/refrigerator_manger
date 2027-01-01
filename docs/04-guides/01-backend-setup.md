@@ -520,6 +520,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | **Phase 268** — `AI_LINK_SEARCH_RESERVE`(기본 4): 남은 하루 검색 횟수가 이 값 이하면 레시피 링크 검색을 건너뜀. 워커에는 `AI_MENU_PIPELINE`·`AI_MENU_RECURSION_LIMIT` 을 넘기지 않음(워커 환경 변수 39개). `AI_DECISION_MODE` 는 무시됨. 워커 의존성에서 `deepagents` 제거 | `server/.env.example`, `server/compose.prod.yml`, `legacy/fastapi-server/pyproject.toml` |
 | 2027-01-01 | **Phase 267** — `AI_CATALOG_PARTIAL_FILL_ENABLED`(기본 true): 통과한 메뉴가 2개보다 적을 때 실제 요리 후보로 채움. false 면 이전 동작(api·ai-worker 모두 읽음, 워커 환경 변수 40개) | `server/.env.example`, `server/compose.prod.yml` |
 | 2027-01-01 | **Phase 266** — 배포의 정리 단계: 제한 시간 5분, 백업이 실제로 만들어졌을 때만 적용, 6시간 안의 `_prescrub` 백업 재사용. `fetch_menu_traces.py --summary` 에 후보 선택·형식 거부 요약 | `.github/workflows/deploy-server.yml`, `scripts/fetch_menu_traces.py` |
 | 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |

@@ -163,7 +163,7 @@ fn prompt_sentences_match_the_shared_fixture() {
     assert_eq!(AS_IS_LEGEND, p["AS_IS_LEGEND"]);
     // Phase 256: 후보가 3개보다 적으면 전과 같은 질의(후보 이름 질의는 `phase256_cases.json`)
     assert_eq!(
-        recipe_research_prompt("가, 나", true, &[]),
+        recipe_research_prompt("가, 나", true),
         p["recipe_research_prompt"].as_str().unwrap()
     );
 }
@@ -331,7 +331,7 @@ fn research_query_leaves_out_eat_as_is_items() {
     ];
     let (selected, other) = split_inventory_for_prompt(&fruit_only, &[], 0);
     assert_eq!(research_names(&selected, &other), "샤인머스켓, 오렌지주스");
-    let q = recipe_research_prompt("미나리, 순두부", false, &[]);
+    let q = recipe_research_prompt("미나리, 순두부", false);
     assert!(q.contains("실제로 흔히 해 먹는"));
     assert!(q.contains("재료를 모두 쓸 필요는 없고"));
     assert!(!q.contains("기본 양념 외"));

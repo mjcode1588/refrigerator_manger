@@ -1,8 +1,8 @@
 """Phase 148: LangGraph decision node for cost optimization (Python AI worker).
 
 - `decide_route` rule table, `route_features` from quota statuses;
-- optional decision model (`AI_DECISION_MODE=model`): borderline only, any failure / invalid
-  answer / timeout → rule route, usage recorded as task_role `DECISION`;
+- Phase 268: 결정 모델(`AI_DECISION_MODE=model`)과 `deep` 등급(DeepAgents 총괄 에이전트)을 지웠다 —
+  설정 값은 받되 무시하고(규칙 표만), 모르는 등급은 standard 로 실행한다;
 - Phase 263: 가격 정보를 없앴다 — `price_lookup` 가지·가격 조사 함수가 없다(rerank → explain),
   `route` 에 `price_research`·`price_lookup` 이 없다;
 - escalation: the single regenerate runs one tier higher, once;
@@ -32,8 +32,9 @@ from app.services.ai_quota import (
     TASK_DECISION,
     TASK_ROLES,
 )
-from app.services.gemini_client import GeminiError, GeminiResult
+from app.services.gemini_client import GeminiResult
 from app.worker import TOKEN_HEADER, WORKER_PATH, create_app
+from tests.graph_helpers import graph_from_supervisor
 
 # Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
 pytestmark = pytest.mark.usefixtures("no_partial_fill")
@@ -86,7 +87,7 @@ def _features(**overrides: Any) -> mg.RouteFeatures:
     ],
 )
 def test_decide_route_rule_table(overrides: dict[str, Any], tier: str) -> None:
-    route = mg.decide_route(_features(**overrides), mg.RouteSettings())
+    route = mg.decide_route(_features(**overrides))
     assert route.tier == tier
     assert route.decided_by == "rules"
     assert route.reason and len(route.reason) <= 40
@@ -97,16 +98,14 @@ def test_decide_route_rule_table(overrides: dict[str, Any], tier: str) -> None:
     assert "price_lookup" not in mg.public_route(state)
 
 
-def test_borderline_and_allowed_tiers() -> None:
-    # 1·2번 행(마감·한도)은 강제 — 결정 모델을 묻지 않는다
+def test_allowed_tiers() -> None:
+    # 1·2번 행(마감·한도)은 lite 만 허용한다(다시 만들 때도 올리지 않는다)
     assert mg.decide_route(_features(seconds_left=10.0)).allowed == ("lite",)
-    assert not mg.decide_route(_features(exec_bucket_state="EXHAUSTED")).borderline
-    # 재고 3~7개만 애매함
-    assert [mg.decide_route(_features(inventory_count=n)).borderline for n in (2, 3, 7, 8)] == [
-        False, True, True, False
-    ]
+    assert mg.decide_route(_features(exec_bucket_state="EXHAUSTED")).allowed == ("lite",)
     assert mg.decide_route(_features()).allowed == ("lite", "standard")
     assert mg.decide_route(_features(gemini_searches_remaining=1)).allowed == ("lite", "standard")
+    # Phase 268: 결정 모델이 없다 — 애매함 표시(`borderline`)도 없다
+    assert not hasattr(mg.decide_route(_features(inventory_count=4)), "borderline")
 
 
 def test_route_features_from_statuses() -> None:
@@ -138,62 +137,39 @@ def test_route_features_from_statuses() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Decision model (pure)
+# Phase 268: 결정 모델·deep 등급은 없다
 # ---------------------------------------------------------------------------
 
 
-def test_decision_model_only_when_borderline_and_falls_back() -> None:
-    model = mg.RouteSettings(decision_mode="model")
-    asked: list[tuple[str, ...]] = []
-
-    def ask(_f: mg.RouteFeatures, allowed: tuple[str, ...]) -> str | None:
-        asked.append(allowed)
-        return "lite"
-
-    # 애매하지 않음(재고 10개) → 묻지 않음
-    assert mg.decide_route_with_model(_features(), model, ask).decided_by == "rules"
-    # rules 모드 → 묻지 않음
-    assert mg.decide_route_with_model(_features(inventory_count=4), mg.RouteSettings(), ask)\
-        .decided_by == "rules"
-    assert asked == []
-    chosen = mg.decide_route_with_model(_features(inventory_count=4), model, ask)
-    assert (chosen.tier, chosen.decided_by) == ("lite", "model")
-    assert asked == [("lite", "standard")]
-
-    def invalid(_f: mg.RouteFeatures, _a: tuple[str, ...]) -> str | None:
-        return "ultra"
-
-    def boom(_f: mg.RouteFeatures, _a: tuple[str, ...]) -> str | None:
-        raise TimeoutError("decision timed out")
-
-    for bad in (invalid, boom, lambda _f, _a: None):
-        route = mg.decide_route_with_model(_features(inventory_count=4), model, bad)
-        assert (route.tier, route.decided_by) == ("standard", "rules")
-        assert "결정 모델 실패" in route.reason
-    # deep 이 허용되지 않으면 모델이 deep 을 골라도 규칙 결과
-    no_deep = mg.decide_route_with_model(
-        _features(inventory_count=4, gemini_searches_remaining=1), model, lambda _f, _a: "deep"
-    )
-    assert (no_deep.tier, no_deep.decided_by) == ("standard", "rules")
-
-
-def test_decision_prompt_is_small_and_answer_parsing() -> None:
-    prompt = mg.decision_prompt(_features(), ("lite", "standard"))
-    assert len(prompt) <= mg.DECISION_PROMPT_MAX_CHARS
-    assert '"allowed": ["lite", "standard"]' in prompt
-    # Phase 263: 결정 모델에게 가격 비교 여부를 보내지 않는다
-    assert "price" not in prompt and "가격" not in prompt
-    allowed = ("lite", "standard")
-    assert mg.parse_decision_answer('{"tier": "standard"}', allowed) == "standard"
-    assert mg.parse_decision_answer('답: {"tier":"LITE"} 입니다', allowed) == "lite"
-    assert mg.parse_decision_answer('{"tier": "deep"}', allowed) is None
-    assert mg.parse_decision_answer("lite", allowed) is None
-    assert mg.parse_decision_answer("", allowed) is None
+def test_decision_model_and_deep_tier_are_gone() -> None:
+    for name in (
+        "decide_route_with_model",
+        "decision_prompt",
+        "parse_decision_answer",
+        "RouteSettings",
+        "TIER_DEEP",
+        "DECIDED_BY_MODEL",
+    ):
+        assert not hasattr(mg, name), name
+    for name in (
+        "ask_decision_model",
+        "build_menu_supervisor",
+        "build_grounded_search_tool",
+        "build_usage_callback",
+        "_LazySupervisor",
+        "_run_fast_structured_pipeline",
+    ):
+        assert not hasattr(menu_agent, name), name
+    assert mg.DECISION_MODES == ("rules",)
     assert mg.next_tier("lite") == "standard"
     # Phase 194: standard 가 가장 높은 등급이다
     assert mg.next_tier("standard") == "standard"
     assert mg.next_tier("deep") == "standard"
     assert mg.TIER_ORDER == ("lite", "standard")
+    # 모르는 등급(지운 deep 등)·경로 없음은 standard 로 실행한다
+    assert mg.run_tier({"tier": "deep"}) == "standard"
+    assert mg.run_tier(None) == "standard" and mg.run_tier({"tier": "lite"}) == "lite"
+    # 사용량 역할 이름은 남는다(옛 기록·Rust 쪽 검사)
     assert TASK_DECISION == "DECISION" and TASK_DECISION in TASK_ROLES
 
 
@@ -251,17 +227,6 @@ class _Rec:
         self.tiers: list[str] = []
         self.prompts: list[str] = []
 
-    def supervisor(self) -> Any:
-        rec = self
-
-        class _Sup:
-            def invoke(self, payload: dict[str, Any], config: Any = None) -> dict[str, Any]:
-                rec.tiers.append("deep")
-                rec.prompts.append(payload["messages"][0]["content"])
-                return {"structured_response": rec._next()}
-
-        return _Sup()
-
     def _next(self) -> MenuRecommendationAgentOutput:
         index = min(len(self.tiers) - 1, len(self.outputs) - 1)
         return self.outputs[index]
@@ -273,8 +238,7 @@ class _Rec:
 
 
 def _compile(rec: _Rec, route: mg.Route, **kw: Any) -> Any:
-    return menu_agent.build_menu_graph(
-        rec.supervisor(),
+    return graph_from_supervisor(
         verify_youtube=False,
         decide=lambda _s: route.as_state(),
         generate_for_tier=rec.generate,
@@ -319,7 +283,9 @@ def test_missing_ingredients_never_trigger_a_price_step(ctx: dict[str, Any]) -> 
     compiled = _compile(rec, mg.Route("standard", "검색"))
     with pytest.raises(TypeError):
         # 가격 조사 콜러블을 받는 인자가 없다
-        menu_agent.build_menu_graph(rec.supervisor(), price_lookup=lambda names: ({}, "done"))
+        graph_from_supervisor(
+            generate_for_tier=rec.generate, price_lookup=lambda names: ({}, "done")
+        )
     final = compiled.invoke(_state(**ctx))
     assert rec.tiers and "price_lookup" not in final["route"]
     for menu in final["agent_output"].menus:
@@ -328,7 +294,8 @@ def test_missing_ingredients_never_trigger_a_price_step(ctx: dict[str, Any]) -> 
         for miss in menu.missing_ingredients:
             assert miss.nearby_mart_options == [] and miss.online_shopping_options == []
     ran = [n["node"] for n in final["trace"]["nodes"]]
-    assert "price_lookup" not in ran and ran[-2:] == ["rerank", "explain"]
+    # Phase 268: 마지막 노드는 링크 찾기(attach_links)
+    assert "price_lookup" not in ran and ran[-3:] == ["rerank", "explain", "attach_links"]
     assert "price_lookup" not in final["trace"]
 
 
@@ -353,7 +320,7 @@ def test_escalation_runs_once_one_tier_higher() -> None:
     assert final2["generations"] == 1
 
 
-def test_escalation_respects_deadline_and_deep_stays_deep() -> None:
+def test_escalation_respects_deadline_and_unknown_tier_runs_as_standard() -> None:
     rec = _Rec([_out(_tofu())])
     final = _compile(
         rec, mg.Route("lite", "간단", allowed=mg.TIER_ORDER), can_escalate=lambda _t: False
@@ -362,16 +329,17 @@ def test_escalation_respects_deadline_and_deep_stays_deep() -> None:
     assert rec.tiers == ["lite"]
     assert "escalated_from" not in final["route"]
 
+    # Phase 268: 지운 등급(deep)이 경로에 실려 오면 standard 로 생성한다(올리지 않는다)
     rec2 = _Rec([_out(_tofu())])
     final2 = _compile(rec2, mg.Route("deep", "깊게")).invoke(_state())
-    assert rec2.tiers == ["deep"]  # deep 은 더 올릴 등급이 없고 뺀 메뉴도 없음
+    assert rec2.tiers == ["standard"]
     assert "escalated_from" not in final2["route"]
 
     shrimp = _menu("새우전", available_ingredients=[AvailableIngredient(name="새우")])
     rec3 = _Rec([_out(shrimp, _tofu()), _out(_onion())])
     state = {**_state(), "avoid_ingredients": ["새우"]}
     final3 = _compile(rec3, mg.Route("deep", "깊게")).invoke(state)
-    assert rec3.tiers == ["deep", "deep"]  # 뺀 메뉴가 있어 재생성, 등급은 deep 그대로
+    assert rec3.tiers == ["standard", "standard"]  # 뺀 메뉴가 있어 재생성, 등급은 그대로
     assert "escalated_from" not in final3["route"]
 
 
@@ -432,9 +400,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", True)
     monkeypatch.setattr(settings, "ai_decision_mode", "rules")
-    captured: dict[str, Any] = {
-        "outputs": [_out(_tofu(["대파"]), _onion())], "synth": [], "supervisor_built": 0,
-    }
+    captured: dict[str, Any] = {"outputs": [_out(_tofu(["대파"]), _onion())], "synth": []}
 
     def fake_structured(model_name: str, system: str, user: str, *, on_message: Any = None,
                         **limits: Any) -> MenuRecommendationAgentOutput:
@@ -445,18 +411,10 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         index = min(len(captured["synth"]) - 1, len(captured["outputs"]) - 1)
         return captured["outputs"][index]
 
-    def fake_build(**kw: Any) -> Any:
-        captured["supervisor_built"] += 1
-        captured.update(kw)
-
-        class _Sup:
-            def invoke(self, payload: dict[str, Any], config: Any = None) -> dict[str, Any]:
-                return {"structured_response": captured["outputs"][0]}
-
-        return _Sup()
-
     monkeypatch.setattr(menu_agent, "_invoke_structured_model", fake_structured)
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
+    from app.services import menu_links
+
+    menu_links.LINK_CACHE.clear()
     monkeypatch.setattr(menu_agent, "GeminiClient", _FakeGemini)
     _FakeGemini.script = []
     _FakeGemini.calls = []
@@ -482,7 +440,6 @@ def test_worker_lite_route_single_synthesis_with_search_links(env: dict[str, Any
         "decided_by": "rules",
     }  # Phase 263: `price_lookup` 칸이 없다
     assert _roles(body) == [(BUCKET_OPENAI_BULK, "SYNTHESIS")]
-    assert env["supervisor_built"] == 0
     (call,) = env["synth"]
     assert call["max_retries"] == 0 and call["timeout"] <= settings.ai_menu_timeout_seconds
     # Phase 263: 시스템·사용자 프롬프트에 가격 이야기가 없다
@@ -507,15 +464,13 @@ def test_worker_short_deadline_is_lite(env: dict[str, Any]) -> None:
     assert route["tier"] == "lite" and "price_lookup" not in route
 
 
-def test_worker_deep_route_never_looks_up_prices(
+def test_worker_unknown_pinned_tier_runs_as_standard_without_price_lookup(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Phase 263: deep 등급(감독자)도 부족 재료의 가격을 조사하지 않는다 — Gemini 가격 검색도,
-    daiso-mcp 조회도 없다(예전: 최종 메뉴의 부족 재료를 다이소 → Gemini 순으로 조사)."""
-    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
+    """Phase 268: 지운 등급(deep)이 경로에 실려 와도 합성 한 번(standard)으로 실행한다. 부족 재료의
+    가격은 조사하지 않는다(Phase 263)."""
     assert not hasattr(menu_agent, "DaisoMcpClient")
     env["outputs"] = [_out(_tofu(["레몬", "고수"]), _onion())]
-    # Phase 194: 규칙은 deep 을 고르지 않으므로 이 경로(감독자)는 경로를 고정해 확인한다
     monkeypatch.setattr(
         mg,
         "decide_route",
@@ -525,12 +480,8 @@ def test_worker_deep_route_never_looks_up_prices(
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["route"] == {"tier": "deep", "reason": "테스트 고정", "decided_by": "rules"}
-    assert "enable_price_research" not in env and "daiso_client" not in env
-    assert "price_search_tool" not in env
-    assert env["fridge_only"] is False
-    # 가격 검색 호출이 없다(감독자가 검색 도구를 쓰지 않았으므로 Gemini 호출 0회)
     assert _FakeGemini.calls == []
-    assert _roles(body) == []
+    assert _roles(body) == [(BUCKET_OPENAI_BULK, "SYNTHESIS")]
     tofu = next(m for m in body["output"]["menus"] if m["title"] == "두부조림")
     assert [m["name"] for m in tofu["missing_ingredients"]] == ["레몬", "고수"]
     for miss in tofu["missing_ingredients"]:
@@ -539,37 +490,45 @@ def test_worker_deep_route_never_looks_up_prices(
     assert tofu["estimated_missing_cost_online_krw"] is None
 
 
-def test_worker_standard_route_recipe_research_then_synthesis(
+def test_worker_standard_route_synthesis_then_link_search(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Phase 268: 후보가 보이는 요청의 standard 등급 — 합성을 먼저 하고(프롬프트에 웹검색 글이
+    없다), 고른 메뉴 제목으로 검색을 한 번 해 링크를 붙인다."""
+    from app.services import menu_links
+
     monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
     env["outputs"] = [_out(_tofu(), _onion())]
-    _FakeGemini.script = ["두부조림 https://www.10000recipe.com/recipe/1"]
-    # 검색 1회만 남음 → deep 불가 → standard
-    res = _post(_body(8, usage_totals={"gemini_free": {"tokens": 0, "requests": 0,
-                                                        "searches": 19}}))
+    _FakeGemini.script = [
+        "두부조림 | https://www.10000recipe.com/recipe/1\n"
+        "양파볶음 | https://evil.example.com/x | https://www.youtube.com/watch?v=abcdefghijk"
+    ]
+    res = _post(_body(8))
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["route"]["tier"] == "standard"
-    assert _roles(body) == [(BUCKET_GEMINI_FREE, "RECIPE_RESEARCH"),
-                            (BUCKET_OPENAI_BULK, "SYNTHESIS")]
+    assert _roles(body) == [(BUCKET_OPENAI_BULK, "SYNTHESIS"),
+                            (BUCKET_GEMINI_FREE, "RECIPE_RESEARCH")]
     user = env["synth"][0]["user"]
-    # Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있다
-    # Phase 256: 그 구역은 프롬프트 끝이 아니라 재고 뒤·할 일 문장 앞에 있고(후보가 있으면 후보 구역
-    # 앞, 머리말도 후보용), 프롬프트는 자료 속 지시 금지 문장으로 끝난다
-    block = (
-        "<<<웹검색 참고 시작>>>\n"
-        "두부조림 https://www.10000recipe.com/recipe/1\n<<<웹검색 참고 끝>>>\n\n"
-    )
-    headers = (
-        menu_agent.RESEARCH_BLOCK_HEADER,
-        menu_agent.RESEARCH_BLOCK_HEADER_CANDIDATES,
-    )
-    assert sum(f"{h}\n{block}" in user for h in headers) == 1, user
-    assert user.count("<<<웹검색 참고 시작>>>") == 1 and user.count("<<<웹검색 참고 끝>>>") == 1
-    assert user.index("현재 냉장고 보유 식재료") < user.index(block) < user.index("\n- ")
+    assert "<<<웹검색 참고 시작>>>" not in user and "웹검색 참고(" not in user
     assert user.endswith(f"- {menu_agent.DATA_ONLY_GUARD}")
-    assert env["supervisor_built"] == 0
+    (call,) = _FakeGemini.calls
+    titles = [m["title"] for m in body["output"]["menus"]]
+    assert call["prompt"] == menu_links.picked_links_prompt(titles)
+    assert call["use_search"] is True
+    by_title = {m["title"]: m for m in body["output"]["menus"]}
+    assert by_title["두부조림"]["recipe_url"] == "https://www.10000recipe.com/recipe/1"
+    assert by_title["두부조림"]["recipe_source"] == "만개의레시피"
+    # 모르는 호스트의 주소는 붙이지 않는다(검색 페이지 링크 그대로), 유튜브 주소는 영상 칸으로
+    assert by_title["양파볶음"]["recipe_url"].startswith(
+        "https://www.10000recipe.com/recipe/list.html?q="
+    )
+    assert by_title["양파볶음"]["youtube_url"] == "https://www.youtube.com/watch?v=abcdefghijk"
+    assert body["trace"]["links"] == {
+        "searched": 2, "cached": 0, "attached": 1, "skipped_quota": 0,
+    }
+    ran = [n["node"] for n in body["trace"]["nodes"]]
+    assert ran[-2:] == ["explain", "attach_links"]
 
 
 def test_worker_escalates_lite_to_standard_once(env: dict[str, Any]) -> None:
@@ -601,107 +560,27 @@ def test_worker_call_cap_blocks_escalation(
     assert res.json()["error"]["code"] == "AI_RECURSION_LIMIT"
 
 
-def test_worker_model_mode_gemini_decision_recorded(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_worker_ignores_the_decision_model_setting(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Phase 268: `AI_DECISION_MODE=model` 은 받되 무시한다 — 결정 모델을 부르지 않고 규칙 표로
+    정한다. 워커를 시작할 때 한 번 알린다."""
+    import logging
+
     monkeypatch.setattr(settings, "ai_decision_mode", "model")
     monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
-    monkeypatch.setattr(settings, "gemini_fallback_models", "gemini-3.5-flash-lite")
     env["outputs"] = [_out(_tofu(), _onion())]
     _FakeGemini.script = ['{"tier": "lite"}']
-    res = _post(_body(5))  # 재고 5개 → 애매함, 규칙은 deep
+    with caplog.at_level(logging.WARNING, logger="app.worker"):
+        res = _post(_body(5))  # 재고 5개 — 예전에는 결정 모델에 묻던 애매한 요청
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["route"]["tier"] == "lite"
-    assert body["route"]["decided_by"] == "model"
-    assert _roles(body) == [(BUCKET_GEMINI_FREE, "DECISION"), (BUCKET_OPENAI_BULK, "SYNTHESIS")]
-    decision = body["usage"][0]
-    assert decision["model_name"] == "gemini-3.5-flash-lite"
-    (call,) = _FakeGemini.calls
-    assert call["max_output_tokens"] == menu_agent.DECISION_MAX_OUTPUT_TOKENS
-    assert call["timeout_seconds"] <= menu_agent.DECISION_TIMEOUT_SECONDS
-    assert call["response_schema"]["properties"]["tier"]["enum"] == ["lite", "standard"]
-    assert len(call["prompt"]) <= mg.DECISION_PROMPT_MAX_CHARS
-    assert "두부" not in call["prompt"]  # 재료 이름은 보내지 않는다
-
-
-@pytest.mark.parametrize(
-    "answer",
-    ['{"tier": "ultra"}', "몰라요", GeminiError("Gemini HTTP 503"), TimeoutError("slow")],
-)
-def test_worker_model_mode_failure_falls_back_to_rules(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, answer: Any
-) -> None:
-    monkeypatch.setattr(settings, "ai_decision_mode", "model")
-    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
-    env["outputs"] = [_out(_tofu(), _onion())]
-    _FakeGemini.script = [answer]
-    res = _post(_body(4, usage_totals={"gemini_free": {"tokens": 0, "requests": 0,
-                                                        "searches": 19}}))
-    assert res.status_code == 200, res.text
-    body = res.json()
-    route = body["route"]
-    assert (route["tier"], route["decided_by"]) == ("standard", "rules")
-    assert "결정 모델 실패" in route["reason"]
-    roles = _roles(body)
-    if isinstance(answer, str):
-        # 이상한 답이어도 호출 사용량은 DECISION 으로 남는다
-        assert roles[0] == (BUCKET_GEMINI_FREE, "DECISION")
-    else:
-        assert (BUCKET_GEMINI_FREE, "DECISION") not in roles
-    assert roles[-1] == (BUCKET_OPENAI_BULK, "SYNTHESIS")
-
-
-def test_worker_model_mode_uses_openai_bulk_when_gemini_requests_are_low(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import langchain_openai
-
-    monkeypatch.setattr(settings, "ai_decision_mode", "model")
-    seen: dict[str, Any] = {}
-
-    class _Chat:
-        def __init__(self, **kw: Any) -> None:
-            seen.update(kw)
-
-        def invoke(self, _messages: Any) -> AIMessage:
-            return AIMessage(content='{"tier": "standard"}', usage_metadata={
-                "input_tokens": 50, "output_tokens": 8, "total_tokens": 58})
-
-    monkeypatch.setattr(langchain_openai, "ChatOpenAI", _Chat)
-    env["outputs"] = [_out(_tofu(), _onion())]
-    res = _post(_body(4))  # Gemini 미설정 → 결정 모델은 openai_bulk, 규칙은 lite
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert (body["route"]["tier"], body["route"]["decided_by"]) == ("standard", "model")
-    assert body["usage"][0] == {
-        "provider": BUCKET_OPENAI_BULK, "model_name": settings.openai_bulk_model,
-        "task_role": "DECISION", "input_tokens": 50, "output_tokens": 8, "total_tokens": 58,
-        "search_calls": 0,
-    }
-    assert seen["max_tokens"] == menu_agent.DECISION_MAX_OUTPUT_TOKENS
-    assert seen["max_retries"] == 0 and seen["timeout"] <= menu_agent.DECISION_TIMEOUT_SECONDS
-
-
-def test_worker_model_mode_respects_strict_guard_and_short_deadline(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "ai_decision_mode", "model")
-    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
-    env["outputs"] = [_out(_tofu(), _onion())]
-    # Gemini 남은 요청 4회(< 5) · openai_bulk 한도 소진(strict) → 결정 모델 호출 없음
-    totals = {
-        "gemini_free": {"tokens": 0, "requests": 16, "searches": 19},
-        "openai_bulk": {"tokens": settings.openai_bulk_daily_token_limit, "requests": 1},
-    }
-    res = _post(_body(4, usage_totals=totals))
-    assert res.status_code == 200, res.text
-    assert "DECISION" not in [u["task_role"] for u in res.json()["usage"]]
-    assert _FakeGemini.calls == []
-    # 마감까지 시간이 적으면(결정 모델 몫 없음) 묻지 않는다
-    res2 = _post(_body(4, deadline_seconds=60.5))
-    assert res2.status_code == 200, res2.text
-    assert "DECISION" not in [u["task_role"] for u in res2.json()["usage"]]
+    assert (body["route"]["tier"], body["route"]["decided_by"]) == ("standard", "rules")
+    assert "DECISION" not in [u["task_role"] for u in body["usage"]]
+    # Gemini 호출은 고른 뒤 링크 검색 한 번뿐이다(결정 모델 호출이 아니다)
+    assert [c.get("use_search") for c in _FakeGemini.calls] == [True]
+    warned = [r.getMessage() for r in caplog.records if "AI_DECISION_MODE" in r.getMessage()]
+    assert len(warned) == 1 and "ignored" in warned[0]
 
 
 def test_phase193_search_links_fit_the_url_limit() -> None:

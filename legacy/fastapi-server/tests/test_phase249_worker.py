@@ -28,6 +28,7 @@ from app.services import dish_catalog as dc
 from app.services import ingredient_match as im
 from app.services import menu_agent
 from app.services import menu_graph as mg
+from tests.graph_helpers import graph_from_supervisor
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 CASES: dict[str, Any] = json.loads(
@@ -142,9 +143,6 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
     assert menu_agent.AS_IS_LEGEND == mg.AS_IS_LEGEND
     # Phase 256: 후보가 3개보다 적으면 전과 같은 질의(후보 이름 질의는 `phase256_cases.json`)
     assert menu_agent.recipe_research_prompt("가, 나", True) == p["recipe_research_prompt"]
-    assert menu_agent.recipe_research_prompt("가, 나", True, ["a", "b"]) == (
-        p["recipe_research_prompt"]
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -552,7 +550,7 @@ def _real_round() -> MenuRecommendationAgentOutput:
 
 def test_graph_regenerates_with_feedback_and_returns_real_dishes() -> None:
     sup = _ScriptedSupervisor([_unreal_round(), _real_round()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 2
     first, second = sup.prompts
     # 첫 프롬프트: 후보에서 고르라는 규칙(Phase 256: 후보가 있으면 실제 요리 규칙은 뺀다)과 as_is
@@ -594,7 +592,7 @@ def test_graph_never_ends_with_zero_menus_because_of_this_filter(monkeypatch: An
     monkeypatch.setattr(mg, "state_dish_candidates", lambda state: [])
     # 두 번 모두 없는 요리만 나오면(다시 만들기는 한 번뿐) 재료 나열 제목을 되살린다
     sup = _ScriptedSupervisor([_unreal_round()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 2
     output: MenuRecommendationAgentOutput = final["agent_output"]
     # 제목은 바꾸지 않고, 같은 제목은 한 번만
@@ -610,7 +608,7 @@ def test_graph_never_ends_with_zero_menus_because_of_this_filter(monkeypatch: An
         menus=[_named("샤인머스켓 미나리 오리엔탈 무침", ["샤인머스켓", "미나리"])]
     )
     sup2 = _ScriptedSupervisor([only_fruit])
-    final2 = menu_agent.build_menu_graph(
+    final2 = graph_from_supervisor(
         sup2, verify_youtube=False, can_regenerate=lambda: False
     ).invoke(_graph_input())
     assert len(sup2.prompts) == 1
@@ -625,7 +623,7 @@ def test_graph_keeps_real_menus_and_drops_the_unreal_one_without_a_retry() -> No
         menus=[*_unreal_round().menus[:1], *_real_round().menus]
     )
     sup = _ScriptedSupervisor([mixed])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 1
     assert sorted(m.title for m in final["agent_output"].menus) == ["미나리무침", "순두부찌개"]
     assert final["trace"]["rejections"] == {mg.REJECT_UNREAL: 1}
@@ -638,7 +636,7 @@ def test_graph_keeps_held_menus_when_the_regenerate_call_fails(monkeypatch: Any)
     # 첫 차례가 모두 걸렸고(쓸 메뉴 0개) 다시 만들기가 실패해도(시간 초과 등) 걸러 둔 메뉴로
     # 끝낸다 — 이 규칙이 없던 때에 성공하던 실행이 실패로 바뀌지 않는다.
     sup = _ScriptedSupervisor([_unreal_round(), TimeoutError("regenerate timed out")])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 2
     output: MenuRecommendationAgentOutput = final["agent_output"]
     assert [m.title for m in output.menus] == ["미나리 순두부 달걀찜"]
@@ -654,13 +652,13 @@ def test_graph_keeps_held_menus_when_the_regenerate_call_fails(monkeypatch: Any)
         menus=[_named("샤인머스켓 미나리 오리엔탈 무침", ["샤인머스켓", "미나리"])]
     )
     sup2 = _ScriptedSupervisor([only_fruit, TimeoutError("regenerate timed out")])
-    final2 = menu_agent.build_menu_graph(sup2, verify_youtube=False).invoke(_graph_input())
+    final2 = graph_from_supervisor(sup2, verify_youtube=False).invoke(_graph_input())
     assert [m.title for m in final2["agent_output"].menus] == ["샤인머스켓 미나리 오리엔탈 무침"]
 
     # 첫 호출이 실패하면(걸러 둔 메뉴도 없음) 그대로 실패한다
     sup3 = _ScriptedSupervisor([TimeoutError("first call timed out")])
     with pytest.raises(TimeoutError):
-        menu_agent.build_menu_graph(sup3, verify_youtube=False).invoke(_graph_input())
+        graph_from_supervisor(sup3, verify_youtube=False).invoke(_graph_input())
 
 
 def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title(monkeypatch: Any) -> None:
@@ -671,7 +669,7 @@ def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title(monkeypatch: 
     # 2개로 끝낸다(as_is 제목은 되살리지 않는다). 3개가 1개로 줄지 않는다.
     mixed = MenuRecommendationAgentOutput(menus=[*_unreal_round().menus, _real_round().menus[0]])
     sup = _ScriptedSupervisor([mixed])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     # (a) 걸리지 않은 메뉴가 모자라면 먼저 한 번 다시 만든다. Phase 267 에서도 목록의 후보로 채울 수
     # 없으면(여기서는 후보가 없다) 전과 같다 — 다시 만들고, 그래도 모자라면 되살린다
     assert len(sup.prompts) == 2
@@ -694,7 +692,7 @@ def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title(monkeypatch: 
         ]
     )
     sup2 = _ScriptedSupervisor([first, second])
-    final2 = menu_agent.build_menu_graph(sup2, verify_youtube=False).invoke(_graph_input())
+    final2 = graph_from_supervisor(sup2, verify_youtube=False).invoke(_graph_input())
     assert sorted(m.title for m in final2["agent_output"].menus) == [
         "느타리버섯 당근 양파 볶음",
         "느타리버섯 당근 양파 전",

@@ -497,9 +497,12 @@ async fn worker_trace_passes_through_when_valid() {
             "worker_reserve",
             "deep_research",
             "verify_and_match",
-            "apply_policy"
+            "apply_policy",
+            // Phase 268: 워커 결과에는 검색하지 않고 기억해 둔 링크만 본다
+            "attach_links"
         ]
     );
+    assert_eq!(t["links"]["searched"], 0);
     assert_eq!(t["inventory_sent"], 2);
     assert_eq!(t["menus_generated"], 2);
     assert_eq!(t["menus_returned"], body["menus"].as_array().unwrap().len());

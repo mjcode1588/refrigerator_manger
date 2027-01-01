@@ -44,6 +44,8 @@ pub const TASK_SYNTHESIS: &str = "SYNTHESIS";
 pub const TASK_REPAIR: &str = "REPAIR";
 /// Phase 148: Python 워커 결정 노드의 선택적 결정 모델 호출(`AI_DECISION_MODE=model`). Rust 는 직접 쓰지 않고
 /// 워커가 보고한 사용량을 이 역할로 기록한다.
+/// Phase 268: 워커의 결정 모델을 지웠다 — 새 워커는 이 역할로 보고하지 않는다. 예전에 기록된 사용량 행과 예전
+/// 워커의 보고를 읽기 위해 이름만 남긴다.
 pub const TASK_DECISION: &str = "DECISION";
 /// Phase 56: 시간 초과로 실제 사용량을 받지 못한 호출을 예약 추정치로 기록할 때 쓰는 역할.
 pub const TASK_TIMEOUT_ESTIMATE: &str = "TIMEOUT_ESTIMATE";
@@ -559,6 +561,18 @@ fn search_available_of(s: &AiQuotaBucketStatus) -> bool {
     s.search_limit > 0 && s.searches_used < s.search_limit
 }
 
+/// Phase 268: 검색 한도가 적은지 — 고른 요리의 링크 찾기처럼 없어도 되는 검색은 이때 하지 않는다(남은 검색은
+/// 후보 없이 메뉴를 찾아야 하는 요청에 남긴다). Gemini 버킷이 `LOW` 이하이거나(토큰·요청 수 기준,
+/// `AI_QUOTA_LOW_PERCENT`), 오늘 남은 검색 수가 예비분(`AI_LINK_SEARCH_RESERVE`, 기본 4) 이하면 적다고 본다.
+/// 후보가 보이는 요청이 대부분이라 예비분은 비율이 아니라 횟수로 둔다(기본 한도 20회면 전과 같이 16회를 쓴
+/// 뒤에 멈춘다).
+pub fn search_quota_low(settings: &Settings, s: &AiQuotaBucketStatus) -> bool {
+    if s.status != "AVAILABLE" || !search_available_of(s) {
+        return true;
+    }
+    s.search_limit - s.searches_used <= settings.ai_link_search_reserve.max(0)
+}
+
 pub type StatusMap = HashMap<String, AiQuotaBucketStatus>;
 
 fn to_map(v: Vec<AiQuotaBucketStatus>) -> StatusMap {
@@ -582,6 +596,8 @@ pub struct AiUsageContext {
     pub notices: Vec<String>,
     pub synthesis_model: Option<String>,
     pub search_skipped: bool,
+    /// Phase 268: 메뉴를 고르기 전에 검색했는지(후보 없이 만드는 요청). 그랬으면 고른 뒤에 또 검색하지 않는다.
+    pub research_before_pick: bool,
     /// Phase 112: 작업 전체 마감. LLM 호출마다 남은 시간으로 제한 시간·재시도 대기를 줄인다.
     pub deadline: Option<tokio::time::Instant>,
     /// Phase 112: OpenAI `429 insufficient_quota` 를 받음 → 이번 실행의 나머지 OpenAI 호출을 건너뜀.
@@ -661,6 +677,7 @@ impl AiUsageContext {
             notices: vec![],
             synthesis_model: None,
             search_skipped: false,
+            research_before_pick: false,
             deadline: None,
             openai_insufficient_quota: false,
             worker_route: None,

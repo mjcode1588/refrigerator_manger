@@ -28,6 +28,7 @@ from app.services import dish_catalog as dc
 from app.services import ingredient_match as im
 from app.services import menu_agent
 from app.services import menu_graph as mg
+from tests.graph_helpers import graph_from_supervisor
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 _FIXTURES = _SERVER / "tests" / "fixtures"
@@ -603,7 +604,7 @@ def test_graph_runs_the_candidate_node_and_reports_catalog_counts() -> None:
             ]
         )
     )
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False)
     assert mg.NODE_CANDIDATES in set(compiled.get_graph().nodes.keys())
     final = compiled.invoke(_graph_input("complaint"))
     # 후보는 생성 전에 상태에 들어가고, 프롬프트에 실린다
@@ -633,7 +634,7 @@ def test_graph_runs_the_candidate_node_and_reports_catalog_counts() -> None:
 
 def test_graph_without_candidates_keeps_the_phase249_prompt() -> None:
     sup = _Supervisor(MenuRecommendationAgentOutput(menus=[_named("과일샐러드", ["샤인머스켓"])]))
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(
         _graph_input("as_is_only")
     )
     assert final["dish_candidates"] == []

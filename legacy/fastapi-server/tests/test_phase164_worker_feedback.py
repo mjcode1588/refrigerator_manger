@@ -20,9 +20,9 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationAgentOutput,
     RecommendedMenu,
 )
-from app.services import menu_agent
 from app.services import menu_graph as mg
 from app.worker import WorkerRequest
+from tests.graph_helpers import graph_from_supervisor
 
 RUST_HISTORY = Path(__file__).resolve().parents[3] / "server" / "src" / "ai" / "menu_history.rs"
 
@@ -164,7 +164,7 @@ def test_graph_prompt_and_rerank_use_feedback() -> None:
         ]
     )
     sup = _ScriptedSupervisor(out)
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False)
     final = compiled.invoke(
         {
             "inventory": [_row(1, "김치")],

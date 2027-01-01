@@ -1,10 +1,11 @@
 """Phase 146: menu recommendation algorithm as LangGraph nodes (Python AI worker).
 
-Graph (compiled by `compile_menu_graph`, lazily importing langgraph):
+Graph (compiled by `compile_menu_graph`, lazily importing langgraph) — Phase 268 기준:
 
-    START → prioritize_inventory → build_context → generate → verify_and_match → policy_filter
+    START → prioritize_inventory → build_context → candidate_dishes → route_decision → generate
+          → verify_and_match → policy_filter
           → (usable menus < 2, something was rejected, one regenerate left, budget left)
-              ? generate (with feedback) : rerank → explain → END
+              ? generate (with feedback, one tier higher) : rerank → explain → attach_links → END
 
 Every node delegates to a pure function in this module, so the algorithm is testable without
 LangGraph and without an LLM. The rules mirror the Rust server (Phase 142·145), which stays the
@@ -20,10 +21,10 @@ final authority and re-verifies everything the worker returns:
 - `explain`: `used_expiring_items`, `expiring_used_count`, Rust `build_reason_line`
 
 Phase 148 (cost optimization): a `route_decision` node between `build_context` and `generate`
-picks an execution tier (`lite` / `standard` / `deep`, `decide_route`, rules by default and an
-optional tiny decision model only for borderline cases), and the single
-regenerate runs one tier higher (`lite → standard → deep`). Without the Phase 148 callables the
-graph behaves exactly like Phase 146 (route stays `None`, every generation uses the supervisor).
+picks an execution tier (`lite` / `standard`, `decide_route` rule table), and the single
+regenerate runs one tier higher (`lite → standard`). Phase 268: the `deep` tier (DeepAgents
+supervisor) and the optional decision model are gone; without a `decide` callable the route
+stays `None` and generation runs at `standard`.
 
     START → prioritize_inventory → build_context → route_decision → generate → verify_and_match
           → policy_filter → (regenerate once, one tier higher) | rerank
@@ -88,6 +89,25 @@ Phase 251 (지어낸 메뉴만 남지 않게, Rust `dish_catalog.rs`·`menu_hist
   Phase 249 그대로(걸린 메뉴를 되살린다). 못 먹는 재료가 부재료에라도 걸리는 요리·`별로예요`를
   준 메뉴는 만들지 않고, 이유 줄에 `냉장고 재료만`을 쓰지 않으며, 안내 문구는 맨 앞에 둔다.
 
+Phase 268 (고른 뒤 링크 찾기, Rust `links.rs`·`agent.rs attach_recipe_links` 와 같은 규칙):
+- 새 노드 `attach_links`(`explain` 다음, 마지막 노드): 마지막 메뉴(검증·정책·채우기·정렬이 끝난 것)
+  가운데 레시피 링크가 비었거나 검색 페이지인 메뉴의 제목으로 검색을 **한 번** 해 링크를 붙인다
+  (`menu_links.attach_links`, LLM 합성 없음). 실제 요리 목록으로 대신 만들거나 채운 메뉴도 같다.
+
+    … → policy_filter → (regenerate once) | rerank → explain → attach_links → END
+
+- 후보가 3개 이상인 요청의 `generate` 는 검색하지 않는다(프롬프트에 웹검색 글이 없다). 후보 없이
+  만드는 요청만 전과 같이 standard 등급에서 재료 이름으로 먼저 검색하고(`research_before_pick`),
+  그 실행의 `attach_links` 는 또 검색하지 않는다.
+- 고른 뒤 검색은 등급과 상관없이 한다(lite 포함 — 등급은 고르기 전 검색의 차이다). 마감이 가까워
+  lite 로 간 실행만 하지 않는다. 남은 검색이 예비분 이하면(`ai_quota.search_quota_low`,
+  `AI_LINK_SEARCH_RESERVE`) 어느 등급도 건너뛴다. 목록의 요리에 붙인 링크는 24시간 기억한다
+  (`menu_links.LINK_CACHE`).
+- 실제 요리 목록으로 대신 만든 메뉴는 출처 표기(`만개의레시피 검색`)를 그대로 두고 만개의레시피
+  주소만 붙인다(앱이 그 표기로 대신 만든 메뉴를 알아본다).
+- 실행 요약: `links {searched, cached, attached, skipped_quota}` (수치만).
+- `deep` 등급(DeepAgents 총괄 에이전트)은 지웠다 — Phase 194 부터 어느 설정으로도 고르지 않았다.
+
 Phase 252 (메뉴가 하나도 없을 때도, Rust `menu_history.rs` `catalog_fallback` 과 같은 규칙):
 - `rerank`: 걸린 메뉴가 없어도 쓸 메뉴가 하나도 없으면(못 먹는 재료·조리 시간·냉장고 재료 전용
   검증으로 모두 빠졌거나, 다시 만든 뒤에도 모델이 메뉴를 내지 않음) 같은 방법으로 실제 요리
@@ -104,7 +124,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, TypedDict
 
@@ -133,6 +153,8 @@ NODE_VERIFY = "verify_and_match"
 NODE_POLICY = "policy_filter"
 NODE_RERANK = "rerank"
 NODE_EXPLAIN = "explain"
+# Phase 268: 마지막 메뉴의 레시피 링크 찾기(LLM 합성 없음, 검색은 많아야 한 번)
+NODE_ATTACH_LINKS = "attach_links"
 GRAPH_NODES: tuple[str, ...] = (
     NODE_PRIORITIZE,
     NODE_BUILD_CONTEXT,
@@ -143,6 +165,7 @@ GRAPH_NODES: tuple[str, ...] = (
     NODE_POLICY,
     NODE_RERANK,
     NODE_EXPLAIN,
+    NODE_ATTACH_LINKS,
 )
 
 EXPIRING_SOON_DAYS = 3
@@ -263,6 +286,12 @@ class MenuGraphState(TypedDict, total=False):
     trace_meta: dict[str, Any]
     regenerate_failed: bool
     trace: dict[str, Any] | None
+    # Phase 268: generate 가 메뉴를 고르기 전에 검색했는지(후보 없이 만드는 standard 차례) —
+    # 그랬으면 attach_links 는 또 검색하지 않는다
+    research_before_pick: bool
+    # Phase 268: attach_links 의 수치 {searched, cached, attached, skipped_quota} — 링크가 필요한
+    # 메뉴를 본 실행에만 있다
+    link_counts: dict[str, int]
 
 
 # ---------------------------------------------------------------------------
@@ -1141,27 +1170,24 @@ def state_dish_candidates(state: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 TIER_LITE = "lite"
 TIER_STANDARD = "standard"
-# Phase 194: `deep`(DeepAgents 감독자, LLM 최대 20회)은 경로 결정·등급 올리기에서 뺐다.
-# 운영 설정(서버가 주는 115초 < 필요 120초)에서 한 번도 선택되지 않았고, 켜면 무료 한도와
-# 시간 초과 위험만 커진다. 상수와 실행 경로는 경로를 직접 지정한 실행(테스트)과 서버가 받는
-# 값 목록을 위해 남긴다.
-TIER_DEEP = "deep"
+# Phase 268: `deep`(DeepAgents 총괄 에이전트, LLM 최대 20회) 등급을 지웠다 — Phase 194 부터 어느
+# 규칙·설정으로도 고르지 않았다. 옛 값이 경로에 실려 오면(테스트·옛 호출) standard 로 실행한다
+# (`run_tier`).
 TIER_ORDER: tuple[str, ...] = (TIER_LITE, TIER_STANDARD)
 DECIDED_BY_RULES = "rules"
-DECIDED_BY_MODEL = "model"
-DECISION_MODES = (DECIDED_BY_RULES, DECIDED_BY_MODEL)
+# Phase 268: 결정 모델(`AI_DECISION_MODE=model`)을 지웠다. 두 등급의 차이는 검색 한 번(고른 뒤
+# 링크 찾기, 또는 후보 없이 만들 때의 사전 검색)뿐이고 그 검색은 한도·기억이 다시 거른다 — 그것을
+# 정하려고 LLM 을 한 번 더 부를 이유가 없다. 설정 값은 받되 무시한다(워커 시작 때 한 번 알린다).
+# 옛 실행 요약·응답의 `decided_by: "model"` 은 더는 만들지 않는다.
+DECISION_MODES = (DECIDED_BY_RULES,)
 
 # 결정 규칙 기준값 (docs/03-features/05-ai-menu-recommendation.md 2.11절 표)
 # 마감까지 이보다 적게 남으면 lite
 ROUTE_LITE_MAX_SECONDS = 60.0
 # 재고가 이 개수 이하면 "재료가 적음"
 ROUTE_FEW_ITEMS = 5
-# 결정 모델(AI_DECISION_MODE=model)은 재고 수가 "적음" 기준 ±이 값 안일 때만(애매함) 묻는다
-ROUTE_BORDERLINE_ITEMS_MARGIN = 2
 # 이 상태인 버킷은 "한도 부족" (ai_quota.build_bucket_status 와 같은 의미)
 QUOTA_SHORT_STATES = frozenset({"LOW", "EXHAUSTED", "UNCONFIGURED"})
-# 결정 모델 프롬프트 상한(문자, 한국어·JSON 기준 약 400 토큰)
-DECISION_PROMPT_MAX_CHARS = 1200
 # 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
 # Phase 193: standard 는 검색(최대 20초) 뒤에 생성하므로 30초로는 모자라 시간 초과가 잦았다 → 50초
 ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 50.0}
@@ -1191,16 +1217,10 @@ class RouteFeatures:
 
 
 @dataclass(frozen=True)
-class RouteSettings:
-    decision_mode: str = DECIDED_BY_RULES
-
-
-@dataclass(frozen=True)
 class Route:
     tier: str
     reason: str
     decided_by: str = DECIDED_BY_RULES
-    borderline: bool = False
     allowed: tuple[str, ...] = field(default=(TIER_LITE,))
     # Phase 152: 한도·마감 때문에 lite 를 고른 사유 (LIMIT_*), 그 밖에는 None
     limit: str | None = None
@@ -1259,7 +1279,7 @@ def route_features(
     )
 
 
-def decide_route(features: RouteFeatures, settings: RouteSettings | None = None) -> Route:
+def decide_route(features: RouteFeatures) -> Route:
     """Rule table (cost 0). First matching row wins:
 
     | # | 조건 | 등급 |
@@ -1270,13 +1290,17 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
     | 4 | Gemini 검색 남은 횟수 0 · 재고 ≤ 5 | lite |
     | 5 | 그 밖 | standard |
 
-    `borderline`(결정 모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안.
+    Phase 268: 두 등급은 **고르기 전에 검색을 하느냐**만 다르다(LLM 합성은 둘 다 한 번).
+    - lite: 고르기 전에는 검색하지 않는다.
+    - standard: 후보 없이 만드는 요청은 고르기 전에 재료 이름으로 한 번 검색한다.
+    - 고른 뒤 링크 찾기(`attach_links` 노드)는 두 등급 모두 한다 — 그 제목으로 한 번, 남은 검색이
+      예비분(`AI_LINK_SEARCH_RESERVE`) 이하면 건너뛰고 기억해 둔 링크가 있으면 검색하지 않는다.
+      마감이 가까워 lite 로 간 실행(`deadline_short`)과 고르기 전에 이미 검색한 실행만 하지 않는다.
+    결정 모델(`AI_DECISION_MODE=model`)은 지웠다 — 이 표만 쓴다.
     Phase 263: 가격 정보를 없앴다 — 가격 조사 여부(`price_research`)는 정하지 않는다.
 
-    `allowed` = 이 요청에서 쓸 수 있는 등급(결정 모델의 선택지이자 Phase 152 재생성 등급 올리기의
-    상한): 1·2번 행은 lite 만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard.
-    Phase 194: deep 은 고르지 않는다."""
-    del settings  # 기준값은 모듈 상수, 결정 방식은 decide_route_with_model 이 본다
+    `allowed` = 이 요청에서 쓸 수 있는 등급(Phase 152 재생성 등급 올리기의 상한): 1·2번 행은 lite
+    만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard."""
     f = features
     if f.seconds_left is not None and f.seconds_left < ROUTE_LITE_MAX_SECONDS:
         return Route(TIER_LITE, "마감이 가까워 간단히 생성", limit=LIMIT_DEADLINE_SHORT)
@@ -1287,7 +1311,6 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
             limit=LIMIT_QUOTA_SHORT,
         )
     allowed = (TIER_LITE, TIER_STANDARD)
-    borderline = abs(f.inventory_count - ROUTE_FEW_ITEMS) <= ROUTE_BORDERLINE_ITEMS_MARGIN
     few = f.inventory_count <= ROUTE_FEW_ITEMS
     if f.fridge_only and few:
         tier, reason = TIER_LITE, "냉장고 재료만·재료가 적어 간단히 생성"
@@ -1295,85 +1318,25 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
         tier, reason = TIER_LITE, "검색 한도가 없고 재료가 적어 간단히 생성"
     else:
         tier, reason = TIER_STANDARD, "레시피 검색 후 생성"
-    return Route(
-        tier,
-        reason,
-        borderline=borderline,
-        allowed=allowed,
-    )
-
-
-def decide_route_with_model(
-    features: RouteFeatures,
-    settings: RouteSettings,
-    ask_model: Callable[[RouteFeatures, tuple[str, ...]], str | None] | None = None,
-) -> Route:
-    """`AI_DECISION_MODE=model`: ask the decision model only for borderline rule results; any
-    failure, timeout or an answer outside the allowed tiers keeps the rule result."""
-    base = decide_route(features, settings)
-    if (
-        settings.decision_mode != DECIDED_BY_MODEL
-        or ask_model is None
-        or not base.borderline
-        or len(base.allowed) < 2
-    ):
-        return base
-    try:
-        answer = ask_model(features, base.allowed)
-    except Exception as exc:  # 결정 모델은 선택 사항 — 어떤 실패든 규칙 결과
-        logger.info("decision model failed (%s); using rule route", type(exc).__name__)
-        answer = None
-    if answer in base.allowed:
-        return replace(
-            base, tier=answer, reason="결정 모델이 고른 등급", decided_by=DECIDED_BY_MODEL
-        )
-    return replace(base, reason=f"{base.reason}(결정 모델 실패·규칙 사용)")
-
-
-def decision_prompt(features: RouteFeatures, allowed: tuple[str, ...]) -> str:
-    """Tiny decision-model prompt: summary features only (no names), capped."""
-    data = {
-        "items": features.inventory_count,
-        "selected": features.selected_count,
-        "urgent": features.urgent_count,
-        "fridge_only": features.fridge_only,
-        "searches_left": features.gemini_searches_remaining,
-        "seconds_left": None if features.seconds_left is None else int(features.seconds_left),
-        "allowed": list(allowed),
-    }
-    text = (
-        "냉장고 메뉴 추천 실행 등급을 고르세요. lite=LLM 1회(검색 없음, 가장 쌈), "
-        "standard=레시피 검색 1회+LLM 1회. "
-        "재료가 적거나 단순하면 낮은 등급을 고르세요. "
-        f'allowed 중 하나만 JSON으로 답하세요: {{"tier": "..."}}\n{_dumps(data)}'
-    )
-    return text[:DECISION_PROMPT_MAX_CHARS]
-
-
-_JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")
-
-
-def parse_decision_answer(text: str | None, allowed: tuple[str, ...]) -> str | None:
-    """`{"tier": "..."}` (first JSON object in the text) → tier if allowed, else None."""
-    if not text:
-        return None
-    for match in _JSON_OBJECT_RE.finditer(text):
-        try:
-            data = json.loads(match.group(0))
-        except ValueError:
-            continue
-        tier = data.get("tier") if isinstance(data, dict) else None
-        if isinstance(tier, str) and tier.strip().lower() in allowed:
-            return tier.strip().lower()
-        return None
-    return None
+    return Route(tier, reason, allowed=allowed)
 
 
 def next_tier(tier: str) -> str:
-    """lite → standard (standard stays standard; Phase 194: deep is no longer a target)."""
+    """lite → standard (standard stays standard)."""
     if tier not in TIER_ORDER:
         return TIER_ORDER[-1]
     return TIER_ORDER[min(TIER_ORDER.index(tier) + 1, len(TIER_ORDER) - 1)]
+
+
+def run_tier(route: Mapping[str, Any] | None) -> str:
+    """Phase 268: 이 경로로 생성할 등급. 경로가 없거나(결정 노드 없이 만든 그래프) 모르는 값
+    (지운 `deep` 등)이면 standard 로 실행한다 — 모르는 값은 한 줄 알린다."""
+    tier = str((route or {}).get("tier") or "")
+    if tier in TIER_ORDER:
+        return tier
+    if tier:
+        logger.warning("route: unknown tier %r runs as %s", tier[:20], TIER_STANDARD)
+    return TIER_STANDARD
 
 
 def escalation_target_for(
@@ -1383,15 +1346,14 @@ def escalation_target_for(
 ) -> str | None:
     """Phase 148·152: the tier a regenerate may run at, or None to keep the tier.
 
-    One step up (lite → standard → deep), once per run, only to a tier in the route's `allowed`
-    list (decide_route's limits: fridge-only / search-short / time-short requests never reach
-    `deep`), never for a lite chosen for quota or deadline reasons (`limit`), and only when
+    One step up (lite → standard), once per run, only to a tier in the route's `allowed`
+    list, never for a lite chosen for quota or deadline reasons (`limit`), and only when
     `can_escalate(target)` (deadline) agrees. A route without `allowed` (built outside
     `decide_route`) keeps the Phase 148 behaviour."""
     if not route or not route.get("tier"):
         return None
     tier = str(route["tier"])
-    if tier == TIER_DEEP or route.get("escalated_from") or route.get("limit"):
+    if tier not in TIER_ORDER or route.get("escalated_from") or route.get("limit"):
         return None
     target = next_tier(tier)
     if target == tier:
@@ -2719,7 +2681,7 @@ def _request_max_cook(request_context: Mapping[str, Any]) -> int | None:
 
 TRACE_MAX_NODES = 40
 _TRACE_REJECT_CODES = (REJECT_AVOID, REJECT_NON_FRIDGE, REJECT_COOK_TIME, REJECT_UNREAL)
-_TRACE_TIERS = ("lite", "standard", "deep")
+_TRACE_TIERS = ("lite", "standard")
 
 
 def _trace_int(value: Any) -> int:
@@ -2753,7 +2715,10 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     Phase 252: 그 실행에 fallback.catalog_fallback_reason(`all_unreal`·`no_menu`)도 생긴다.
     Phase 257: 응답 형식에 `catalog_title` 칸을 넣은 실행에만 catalog.picked(제목을 그 칸의 후보로
     정한 메뉴 수)·catalog.not_in_list(`후보에 없음`이거나 값이 없던·목록에 없던 메뉴 수)가 생긴다
-    (다시 생성한 차례까지 더한 수)."""
+    (다시 생성한 차례까지 더한 수).
+    Phase 268: attach_links 가 링크가 필요한 메뉴를 본 실행에만 links {searched(검색 질의에 실은
+    제목 수), cached(기억해 둔 링크를 쓴 메뉴 수), attached(레시피 링크를 붙인 메뉴 수),
+    skipped_quota(검색 한도가 적거나 없어 검색하지 않은 제목 수)}가 생긴다."""
     meta = state.get("trace_meta") or {}
     nodes = [
         {"node": str(n.get("node"))[:40], "ms": _trace_int(n.get("ms"))}
@@ -2830,6 +2795,13 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     # Phase 257: 선택 키 — 제공자가 그 형식을 거절해 고정 형식으로 다시 부른 실행에만 생긴다
     if state.get("catalog_schema_fallback"):
         trace["catalog"]["schema_fallback"] = True
+    # Phase 268: 선택 키 — attach_links 가 링크가 필요한 메뉴를 본 실행에만 생긴다(수만 적는다)
+    link_counts = state.get("link_counts")
+    if isinstance(link_counts, Mapping):
+        trace["links"] = {
+            key: _trace_int(link_counts.get(key))
+            for key in ("searched", "cached", "attached", "skipped_quota")
+        }
     over = _trace_int(meta.get("over"))
     if over:
         trace["nodes_dropped"] = over
@@ -2935,34 +2907,44 @@ TierGenerator = Callable[[str, PromptBuilder], MenuRecommendationAgentOutput]
 
 def compile_menu_graph(
     *,
-    invoke_supervisor: Callable[[str], MenuRecommendationAgentOutput],
+    generate_for_tier: TierGenerator,
     rules_text_for: Callable[..., str] | None = None,
     max_inventory_items: int,
     staples_text: str | None = None,
     can_regenerate: Callable[[], bool] | None = None,
     verify_youtube: Callable[[list[RecommendedMenu]], list[RecommendedMenu]] | None = None,
     decide: Callable[[MenuGraphState], dict[str, Any]] | None = None,
-    generate_for_tier: TierGenerator | None = None,
     can_escalate: Callable[[str], bool] | None = None,
     keep_on_regenerate_error: Callable[[BaseException], bool] | None = None,
+    attach_links: Callable[
+        [list[RecommendedMenu], bool], tuple[list[RecommendedMenu], dict[str, int], list[int]]
+    ]
+    | None = None,
 ) -> Any:
-    """Compile the Phase 146/148 StateGraph (lazy langgraph import).
+    """Compile the menu recommendation StateGraph (lazy langgraph import).
 
+    START → prioritize_inventory → build_context → candidate_dishes → route_decision → generate
+          → verify_and_match → policy_filter → (regenerate once, one tier higher) | rerank
+          → explain → attach_links → END
+
+    - `generate_for_tier(tier, build_prompt)` runs one SYNTHESIS at `lite` / `standard` and
+      returns the parsed output. Phase 268: 유일한 생성 자리다 — DeepAgents 총괄 에이전트를 부르던
+      `invoke_supervisor` 와 `deep` 등급은 지웠다. 경로가 없거나(결정 콜러블 없이 만든 그래프)
+      모르는 등급이면 standard 로 부른다(`run_tier`).
     - Phase 193: `keep_on_regenerate_error(exc)` — when a regenerate pass fails and menus from
       an earlier pass were already kept, return those instead of failing the whole run (the
       caller says which errors still have to fail, e.g. an LLM auth error).
-
-    - `invoke_supervisor(prompt)` runs the DeepAgents supervisor and parses its output.
     - `rules_text_for(fridge_only, has_selected[, web_search])` returns the Phase 23 prompt rules.
       Phase 256: 주지 않으면(기본) 그래프 상태로 규칙을 만든다(`state_prompt_rules`: 후보·as_is·
       스타일·인분·피할 메뉴). `staples_text` 는 냉장고 재료 전용 규칙에 적는 기본 양념 이름.
     - `can_regenerate()` reports whether the deadline / LLM-call budget allows one more pass.
     - `verify_youtube(menus)` applies the YouTube check (the worker leaves it to Rust).
-    - Phase 148: `decide(state)` returns the route dict (None → route stays as given, Phase 146
-      behaviour); `generate_for_tier(tier, build_prompt)` runs `lite`/`standard` (`deep` and the
-      no-route case use `invoke_supervisor`); `can_escalate(next_tier)` reports whether
-      the deadline allows a retry one tier higher.
+    - Phase 148: `decide(state)` returns the route dict (None → route stays as given);
+      `can_escalate(next_tier)` reports whether the deadline allows a retry one tier higher.
     - Phase 263: 가격 정보를 없앴다 — `price_lookup` 콜러블과 그 노드가 없다(rerank → explain).
+    - Phase 268: `attach_links(menus, allow_search)` → (메뉴, 수치, 유튜브 주소를 붙인 위치). 마지막
+      노드 `attach_links` 가 부른다(없으면 그 노드는 아무것도 하지 않는다). `allow_search` 는
+      standard 등급이고 이 실행이 고르기 전에 검색하지 않았을 때만 참이다.
     """
     from langgraph.graph import END, START, StateGraph
 
@@ -2971,15 +2953,8 @@ def compile_menu_graph(
             return {"route": state.get("route")}
         return {"route": decide(state)}
 
-    def tiered(state: MenuGraphState) -> bool:
-        route = state.get("route")
-        return generate_for_tier is not None and bool(route) and bool(route.get("tier"))
-
     def escalation_target(state: MenuGraphState) -> str | None:
-        route = state.get("route") or {}
-        return escalation_target_for(
-            route if tiered(state) else None, can_escalate=can_escalate
-        )
+        return escalation_target_for(state.get("route"), can_escalate=can_escalate)
 
     def node_prioritize(state: MenuGraphState) -> dict[str, Any]:
         out = prioritize_inventory(state.get("inventory") or [], state["request_context"])
@@ -3103,22 +3078,6 @@ def compile_menu_graph(
                 return None
             return rules_text_for(fridge_only, has_selected, web_search)
 
-        if not tiered(state):
-            prompt = build_generate_prompt(
-                state,
-                rules_text=rules_for(True),
-                feedback=feedback,
-                staples_text=staples_text,
-            )
-            try:
-                raw = invoke_supervisor(prompt)
-            except Exception as exc:
-                kept_instead = keep_earlier_menus(state, generations, exc)
-                if kept_instead is None:
-                    raise
-                return kept_instead
-            return {"raw_output": raw, "generations": generations + 1}
-
         # Phase 257: 이번 생성 호출이 `catalog_title` 칸을 요구했는지(`build_prompt` 가 적는다)
         used_choice = [False]
         route = dict(state.get("route") or {})
@@ -3127,7 +3086,8 @@ def compile_menu_graph(
             if target is not None:
                 logger.info("route: regenerate escalates %s -> %s", route.get("tier"), target)
                 route = {**route, "tier": target, "escalated_from": route.get("tier")}
-        tier = str(route["tier"])
+        # Phase 268: 경로가 없거나 모르는 등급(지운 `deep` 등)이면 standard 로 생성한다
+        tier = run_tier(route)
 
         def build_prompt(
             web_search: bool,
@@ -3158,7 +3118,6 @@ def compile_menu_graph(
         # Phase 257: 응답 형식의 `catalog_title` 에 넣을 후보(프롬프트에 보인 후보가 3개 이상일
         # 때만, 아니면 빈 목록). lite·standard 등급의 `generate_for_tier` 가 이 목록으로 요청마다
         # 응답 형식을 만들고 `build_prompt(..., catalog_choice=True)` 로 규칙 한 줄을 넣는다.
-        # deep 등급(총괄 에이전트)은 응답 형식이 고정이라 쓰지 않는다.
         build_prompt.catalog_titles = state_catalog_choice_titles(state)  # type: ignore[attr-defined]
         # Phase 267: 후보가 보이는지(시스템 프롬프트의 첫 지시가 달라진다)
         from app.services import menu_agent as _menu_agent
@@ -3172,10 +3131,7 @@ def compile_menu_graph(
         build_prompt.candidates_only = state_candidates_only(state)  # type: ignore[attr-defined]
 
         try:
-            if tier == TIER_DEEP or generate_for_tier is None:
-                raw = invoke_supervisor(build_prompt(True))
-            else:
-                raw = generate_for_tier(tier, build_prompt)
+            raw = generate_for_tier(tier, build_prompt)
         except Exception as exc:
             kept_instead = keep_earlier_menus(state, generations, exc)
             if kept_instead is None:
@@ -3190,13 +3146,18 @@ def compile_menu_graph(
         update: dict[str, Any] = {
             "raw_output": raw,
             "generations": generations + 1,
-            "route": route,
             "catalog_choice": bool(state.get("catalog_choice")) or used_choice[0],
             # Phase 257: 이번 차례의 결과(`raw_output`)를 만든 호출이 그 칸이 있는 형식이었는지
             "catalog_choice_now": used_choice[0],
         }
         if getattr(build_prompt, "catalog_schema_fallback", False):
             update["catalog_schema_fallback"] = True
+        if state.get("route"):
+            # 경로 없이 만든 그래프는 경로 없는 채로 둔다
+            update["route"] = route
+        # Phase 268: 이 차례가 고르기 전에 검색했으면 attach_links 는 또 검색하지 않는다
+        if getattr(build_prompt, "research_before_pick", False):
+            update["research_before_pick"] = True
         return update
 
     def node_verify(state: MenuGraphState) -> dict[str, Any]:
@@ -3384,8 +3345,42 @@ def compile_menu_graph(
         )
         return {"agent_output": output, "notices": notices}
 
+    def node_attach_links(state: MenuGraphState) -> dict[str, Any]:
+        """Phase 268: 마지막 메뉴의 레시피 링크를 찾아 붙인다. 이 노드는 실패하지 않는다 — 검색·
+        한도 조회가 실패해도 메뉴는 그대로 돌려준다(빈 링크는 호출한 쪽이 검색 페이지로 채운다)."""
+        from app.services import menu_links
+
+        output = state.get("agent_output")
+        if attach_links is None or output is None:
+            return {}
+        if not any(menu_links.needs_link(m) for m in output.menus):
+            return {}
+        route = state.get("route") or {}
+        # 고르기 전에 이미 검색한 실행은 또 하지 않는다(기억만 쓴다). lite 등급도 고른 뒤 검색은
+        # 한다 — 등급은 고르기 **전** 검색을 하느냐의 차이다(남은 검색이 예비분 이하면 어느 등급도
+        # 건너뛴다). 마감이 가까워 lite 로 간 실행만 하지 않는다(시간이 없어 고른 등급이다).
+        allow_search = not state.get("research_before_pick") and (
+            route.get("limit") != LIMIT_DEADLINE_SHORT
+        )
+        try:
+            menus, counts, touched = attach_links(list(output.menus), allow_search)
+            if touched and verify_youtube is not None:
+                # 붙인 유튜브 주소는 기존 확인 단계를 거친다(워커는 Rust 가 확인한다)
+                checked = verify_youtube([menus[i] for i in touched])
+                for index, menu in zip(touched, checked, strict=True):
+                    menus[index] = menu
+        except Exception as exc:  # noqa: BLE001 - 링크는 선택 사항
+            logger.warning("attach_links skipped (%s)", type(exc).__name__)
+            return {}
+        return {
+            "agent_output": output.model_copy(update={"menus": menus}),
+            "link_counts": {
+                key: _trace_int(counts.get(key)) for key in menu_links.LINK_COUNT_KEYS
+            },
+        }
+
     builder = StateGraph(MenuGraphState)
-    # Phase 241: 노드마다 실행 시간을 재고, 마지막 노드(explain)에서 실행 요약을 만든다
+    # Phase 241: 노드마다 실행 시간을 재고, 마지막 노드에서 실행 요약을 만든다
     builder.add_node(NODE_PRIORITIZE, _timed_node(NODE_PRIORITIZE, node_prioritize))
     builder.add_node(NODE_BUILD_CONTEXT, _timed_node(NODE_BUILD_CONTEXT, node_build_context))
     builder.add_node(NODE_CANDIDATES, _timed_node(NODE_CANDIDATES, node_candidates))
@@ -3394,7 +3389,11 @@ def compile_menu_graph(
     builder.add_node(NODE_VERIFY, _timed_node(NODE_VERIFY, node_verify))
     builder.add_node(NODE_POLICY, _timed_node(NODE_POLICY, node_policy))
     builder.add_node(NODE_RERANK, _timed_node(NODE_RERANK, node_rerank))
-    builder.add_node(NODE_EXPLAIN, _timed_node(NODE_EXPLAIN, node_explain, last=True))
+    builder.add_node(NODE_EXPLAIN, _timed_node(NODE_EXPLAIN, node_explain))
+    # Phase 268: 마지막 노드 — 고른 뒤 링크 찾기(실행 요약도 여기서 만든다)
+    builder.add_node(
+        NODE_ATTACH_LINKS, _timed_node(NODE_ATTACH_LINKS, node_attach_links, last=True)
+    )
     builder.add_edge(START, NODE_PRIORITIZE)
     builder.add_edge(NODE_PRIORITIZE, NODE_BUILD_CONTEXT)
     builder.add_edge(NODE_BUILD_CONTEXT, NODE_CANDIDATES)
@@ -3407,5 +3406,6 @@ def compile_menu_graph(
     )
     # Phase 263: 가격 정보를 없앴다 — rerank 뒤에는 바로 explain
     builder.add_edge(NODE_RERANK, NODE_EXPLAIN)
-    builder.add_edge(NODE_EXPLAIN, END)
+    builder.add_edge(NODE_EXPLAIN, NODE_ATTACH_LINKS)
+    builder.add_edge(NODE_ATTACH_LINKS, END)
     return builder.compile()

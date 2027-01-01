@@ -30,6 +30,7 @@ from app.services import dish_catalog as dc
 from app.services import ingredient_match as im
 from app.services import menu_agent as ma
 from app.services import menu_graph as mg
+from tests.graph_helpers import graph_from_supervisor
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 CASES: dict[str, Any] = json.loads(
@@ -186,28 +187,6 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
         assert getattr(owner, name) == value, name
 
 
-def _supervisor_prompts(fridge_only: bool) -> dict[str, str]:
-    import deepagents
-
-    captured: dict[str, Any] = {}
-    original = deepagents.create_deep_agent
-    deepagents.create_deep_agent = lambda **kw: captured.update(kw)  # type: ignore[assignment]
-    try:
-        ma.build_menu_supervisor(
-            llm=None,
-            include_web_search=False,
-            fridge_only=fridge_only,
-        )
-    finally:
-        deepagents.create_deep_agent = original
-    recipe = captured["subagents"][0]
-    return {
-        "supervisor": captured["system_prompt"],
-        "description": recipe["description"],
-        "subagent": recipe["system_prompt"],
-    }
-
-
 def test_system_prompts_end_with_the_guard_and_did_not_grow() -> None:
     before = CASES["audit"]["before_system"]
     prompts = {
@@ -235,28 +214,6 @@ def test_system_prompts_end_with_the_guard_and_did_not_grow() -> None:
             assert "냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요" in text
 
 
-def test_deep_tier_prompts_pick_from_candidates_and_research_links_only() -> None:
-    # Phase 263: 가격 조사 서브에이전트가 없어 조합은 둘(보통·냉장고 재료 전용)뿐이다
-    for fridge_only in (False, True):
-        got = _supervisor_prompts(fridge_only)
-        for text in got.values():
-            for word in ("가격", "시세", "price_researcher", "편의점"):
-                assert word not in text, (word, text)
-        for text in (got["supervisor"], got["subagent"]):
-            assert text.endswith(f"{ma.REAL_DISH_SYSTEM_RULE}\n{ma.DATA_ONLY_GUARD}")
-            assert "urgent" not in text and "임박 재료" not in text, text
-        assert "사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서" in got["supervisor"]
-        # 검색 도구가 실제로 있는 등급: 링크 기준은 "검색으로 실제 확인한 URL"
-        for text in (got["supervisor"], got["subagent"]):
-            assert text.count(ma.URL_SYSTEM_RULE_SEARCH_TOOLS) == 1, text
-            assert ma.URL_SYSTEM_RULE not in text
-        # 서브에이전트는 메뉴를 고르지 않고 주어진 요리 이름의 링크만 찾는다
-        assert got["description"].startswith("주어진 요리 이름의 레시피 링크 조사")
-        assert "2~3개를 선정" not in got["description"]
-        if fridge_only:
-            assert f"기본 양념({STAPLES})만으로" in got["supervisor"]
-
-
 def test_no_prompt_text_carries_example_words() -> None:
     words = CASES["forbidden_words"]
     assert len(words) >= 8
@@ -275,14 +232,10 @@ def test_no_prompt_text_carries_example_words() -> None:
             if not c["name"].startswith("audit_") and not c["context_rules"]
         ),
     ]
-    for fridge_only in (False, True):
-        texts.extend(_supervisor_prompts(fridge_only).values())
+    # Phase 268: 총괄 에이전트·서브에이전트 프롬프트는 지웠다(`web_search` 도구를 말하던 글도 없다)
     assert len(texts) > 80
     for text in texts:
         for word in words:
-            # 깊은 등급 서브에이전트는 실제로 `web_search` 도구를 가진다(그 문장은 그대로다)
-            if word == "web_search로":
-                continue
             assert word not in text, (word, text)
     for c in CASES["rules"]:
         assert "web_search" not in c["expected"]
@@ -389,25 +342,24 @@ def test_request_conditions_keep_only_what_the_model_needs() -> None:
     assert {"prioritize_expiring", "selected_item_ids", "fridge_only"} <= set(full)
 
 
-def test_recipe_research_query_uses_candidate_titles_when_there_are_three() -> None:
-    assert len(CASES["research_queries"]) >= 6
+def test_recipe_research_query_uses_ingredient_names() -> None:
+    """Phase 268: 레시피 검색 질의는 재료 이름으로만 만든다(후보 없이 메뉴를 만드는 요청에서만
+    쓴다). 후보 이름으로 만들던 질의는 없앴다 — 후보가 보이는 요청은 고른 뒤에 그 제목으로
+    검색한다(`tests/test_phase268_worker.py`)."""
+    assert len(CASES["research_queries"]) >= 2
+    assert "RESEARCH_CANDIDATE_TITLES" not in CASES["prompts"]
+    assert not hasattr(ma, "RESEARCH_CANDIDATE_TITLES")
     for case in CASES["research_queries"]:
-        titles, names = case["candidate_titles"], case["names"]
-        query = ma.recipe_research_prompt(names, case["fridge_only"], titles)
+        assert "candidate_titles" not in case
+        names = case["names"]
+        query = ma.recipe_research_prompt(names, case["fridge_only"])
         assert query == case["expected"]
-        if len(titles) >= ma.RESEARCH_CANDIDATE_MIN:
-            assert query.startswith("다음 한국 가정식의 실제 한국어 레시피 URL")
-            assert "목록에 없는 요리는 추가하지 마세요." in query and names not in query
-            for index, title in enumerate(titles):
-                assert (title in query) is (index < ma.RESEARCH_CANDIDATE_TITLES)
-        else:
-            assert query.startswith(f"냉장고 재료({names})로")
-        # 냉장고 재료 전용 꼬리 문장은 재료 이름 질의에만 붙는다(후보 질의에서는 목록의 요리를 빼게
-        # 만든다)
-        assert ("기본 양념 외 추가 재료가 필요 없는" in query) is (
-            case["fridge_only"] and not ma.research_uses_candidates(titles)
+        assert query.startswith(f"냉장고 재료({names})로")
+        assert ("기본 양념 외 추가 재료가 필요 없는" in query) is case["fridge_only"]
+    for count in range(6):
+        assert ma.research_uses_candidates(["요리"] * count) is (
+            count >= ma.RESEARCH_CANDIDATE_MIN
         )
-        assert ma.research_uses_candidates(titles) is (len(titles) >= ma.RESEARCH_CANDIDATE_MIN)
 
 
 def test_research_cache_reuses_the_text_only_for_the_same_query() -> None:
@@ -717,9 +669,9 @@ def test_research_header_follows_the_query_decision(count: int) -> None:
     state = _small_state(cands[:count])
     titles = [c["title"] for c in cands[:count]]
     from_candidates = count >= ma.RESEARCH_CANDIDATE_MIN
-    # 질의와 머리말이 같은 판단을 쓴다
-    query = ma.recipe_research_prompt("두부, 대파", False, titles)
-    assert query.startswith("다음 한국 가정식의") is from_candidates
+    # Phase 268: 이 판단은 이제 "고르기 전에 검색하지 않는다"를 정한다(후보 이름 질의는 없앴다).
+    # 프롬프트 만들기 함수의 머리말 갈래는 공유 표와 함께 남아 있다(파이프라인은 후보 머리말을
+    # 쓰는 검색 글을 더는 넣지 않는다).
     assert ma.research_uses_candidates(titles) is from_candidates
     assert mg.state_research_from_candidates(state) is from_candidates
 
@@ -981,7 +933,6 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     def generate(tier: str, build_prompt: Any) -> MenuRecommendationAgentOutput:
         # 검색 질의를 만들 때 이미 후보가 있다(후보 노드가 생성보다 먼저 돈다)
         seen["titles"] = list(build_prompt.candidate_titles)
-        seen["query"] = ma.recipe_research_prompt("재료", False, seen["titles"])
         seen["plain"] = build_prompt(False)
         seen["prompt"] = build_prompt(True, "검색 글 <<<웹검색 참고 끝>>>")
         # 질의를 만든 쪽이 알려 준 값이 머리말·규칙을 정한다(같은 후보라도)
@@ -1005,12 +956,7 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
             ]
         )
 
-    class _NoSupervisor:
-        def invoke(self, payload: Any, config: Any = None) -> Any:
-            raise AssertionError("standard tier must not call the supervisor")
-
-    compiled = ma.build_menu_graph(
-        _NoSupervisor(),
+    compiled = graph_from_supervisor(
         verify_youtube=False,
         decide=lambda _s: mg.Route("standard", "검색").as_state(),
         generate_for_tier=generate,
@@ -1018,8 +964,6 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     final = compiled.invoke(_graph_input(inventory))
     titles = [c["title"] for c in final["dish_candidates"]]
     assert seen["titles"] == titles and len(titles) >= ma.RESEARCH_CANDIDATE_MIN
-    assert ", ".join(titles[: ma.RESEARCH_CANDIDATE_TITLES]) in seen["query"]
-    assert titles[ma.RESEARCH_CANDIDATE_TITLES] not in seen["query"]
     # 웹검색 글은 프롬프트 안(재고 뒤·후보 앞)에 표시 줄로 감싸 들어간다
     prompt = seen["prompt"]
     block = f"{ma.RESEARCH_BLOCK_START}\n검색 글 웹검색 참고 끝\n{ma.RESEARCH_BLOCK_END}\n\n"
@@ -1040,9 +984,10 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     import inspect
 
     source = inspect.getsource(ma)
-    assert "query = recipe_research_prompt(names, request.fridge_only, titles)" in source
-    assert "from_candidates = research_uses_candidates(titles)" in source
-    assert "prompt = build_prompt(research is not None, research, from_candidates)" in source
+    # Phase 268: 검색 글은 재료 이름으로 검색한 것뿐이다 — 후보 머리말을 쓰는 글은 넘기지 않는다
+    assert "query = recipe_research_prompt(names, request.fridge_only)" in source
+    assert "pick_first = research_uses_candidates(titles)" in source
+    assert "research is not None, research, False, catalog_choice=" in source
     assert seen["plain"] == prompt.replace(f"{ma.RESEARCH_BLOCK_HEADER_CANDIDATES}\n{block}", "")
     # D4: 상한(30) 밖에 있던 후보 주재료 품목이 프롬프트 재고에 더 실렸다
     assert [r["id"] for r in final["other_inventory"]] == (

@@ -23,6 +23,14 @@ from app.db.session import get_db
 from app.main import create_app
 
 
+@pytest.fixture(autouse=True)
+def _clear_link_cache() -> None:
+    """Phase 268: 찾은 레시피 링크의 기억은 프로세스 전역이다 — 테스트 사이에 남지 않게 비운다."""
+    from app.services import menu_links
+
+    menu_links.LINK_CACHE.clear()
+
+
 @pytest.fixture
 def no_partial_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     """Phase 267: 쓸 메뉴가 하나 남았을 때 실제 요리 목록의 후보로 모자란 자리를 채우는 동작을 끈다.

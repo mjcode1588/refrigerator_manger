@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from app.core.config import settings
 from app.core.errors import AppError
@@ -18,12 +17,8 @@ from app.schemas.menu_recommendation import (
     RecommendedMenu,
 )
 from app.services import menu_agent
-from app.services.menu_agent import (
-    build_menu_graph,
-    build_menu_supervisor,
-    generate_menu_recommendation,
-)
-from tests.ai.conftest import FakeToolCallingChatModel
+from app.services.menu_agent import generate_menu_recommendation
+from tests.graph_helpers import graph_from_supervisor
 
 # Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
 pytestmark = pytest.mark.usefixtures("no_partial_fill")
@@ -56,20 +51,6 @@ def _fridge_only_output() -> MenuRecommendationAgentOutput:
     )
 
 
-def _bound_tool_names(fake_llm: FakeToolCallingChatModel) -> dict[str, str]:
-    names: dict[str, str] = {}
-    for bound in fake_llm.bound_tools:
-        if isinstance(bound, dict):
-            name = bound.get("name") or bound.get("type")
-            desc = str(bound.get("description", ""))
-        else:
-            name = getattr(bound, "name", None)
-            desc = str(getattr(bound, "description", ""))
-        if name:
-            names[str(name)] = desc
-    return names
-
-
 class _StubSupervisor:
     def __init__(self, response: dict[str, Any]) -> None:
         self.response = response
@@ -89,7 +70,7 @@ def test_langgraph_load_inventory_splits_selected_and_verify_enforces_fridge_onl
     sample_inventory_snapshot: list[dict[str, Any]],
 ) -> None:
     stub = _StubSupervisor({"structured_response": _fridge_only_output()})
-    compiled = build_menu_graph(stub, recursion_limit=7)
+    compiled = graph_from_supervisor(stub, recursion_limit=7)
     request = MenuRecommendationRequest(fridge_only=True, selected_item_ids=[102])
 
     final_state = compiled.invoke(
@@ -136,7 +117,7 @@ def test_langgraph_legacy_context_without_phase23_keys_still_works(
     sample_inventory_snapshot: list[dict[str, Any]],
 ) -> None:
     stub = _StubSupervisor({"structured_response": _fridge_only_output()})
-    compiled = build_menu_graph(stub, recursion_limit=7)
+    compiled = graph_from_supervisor(stub, recursion_limit=7)
     final_state = compiled.invoke(
         {
             "inventory": sample_inventory_snapshot,
@@ -155,76 +136,11 @@ def test_langgraph_legacy_context_without_phase23_keys_still_works(
 
 
 # ---------------------------------------------------------------------------
-# Tier 2: DeepAgents assembly (Phase 263: 가격 조사 서브에이전트·도구가 없다)
+# Phase 268: DeepAgents 총괄 에이전트(조립·되짚기 테스트)는 지웠다 — 살아 있는 추천은 그래프 하나다
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fridge_only", [False, True])
-def test_supervisor_has_only_the_recipe_subagent_and_no_price_tools(fridge_only: bool) -> None:
-    fake_llm = FakeToolCallingChatModel()
-    supervisor = build_menu_supervisor(
-        llm=fake_llm,
-        include_web_search=False,
-        fridge_only=fridge_only,
-    )
-    supervisor.invoke(
-        {"messages": [{"role": "user", "content": "테스트"}]},
-        config={"recursion_limit": 5},
-    )
-    tools = _bound_tool_names(fake_llm)
-    assert "lookup_nearby_marts" not in tools
-    assert "lookup_convenience_store_prices" not in tools
-    assert "google_price_search" not in tools
-    assert "execute" not in tools
-    assert "task" in tools
-    assert "recipe_researcher" in tools["task"]
-    assert "price_researcher" not in tools["task"]
-    for word in ("가격", "시세", "마트", "편의점", "쇼핑"):
-        assert word not in tools["task"], word
-    # 총괄 에이전트의 시스템 프롬프트에도 가격 이야기가 없다
-    first_turn = " ".join(str(m.content) for m in fake_llm.seen_messages[0])
-    assert ("냉장고 재료 전용 모드" in first_turn) is fridge_only
-    for word in ("가격", "price_researcher", "nearby_mart_options", "online_shopping_options"):
-        assert word not in first_turn, word
-    assert first_turn.count(menu_agent.DATA_ONLY_GUARD) == 1
-
-
-# ---------------------------------------------------------------------------
-# Tier 3: DeepAgents replay in fridge-only mode
-# ---------------------------------------------------------------------------
-
-
-def test_deepagents_replay_fridge_only_end_to_end(
-    sample_inventory_snapshot: list[dict[str, Any]],
-) -> None:
-    fake_llm = FakeToolCallingChatModel(
-        responses=[AIMessage(content=_fridge_only_output().model_dump_json())]
-    )
-    supervisor = build_menu_supervisor(
-        llm=fake_llm,
-        include_web_search=False,
-        fridge_only=True,
-    )
-    compiled = build_menu_graph(supervisor, recursion_limit=10)
-    request = MenuRecommendationRequest(fridge_only=True, selected_item_ids=[101, 102])
-    final_state = compiled.invoke(
-        {
-            "inventory": sample_inventory_snapshot,
-            "request_context": request.model_dump(mode="json"),
-            "resolved_region": "서울 강남구 역삼동",
-            "preferred_marts": "이마트",
-            "agent_output": None,
-        }
-    )
-    output: MenuRecommendationAgentOutput = final_state["agent_output"]
-    assert [m.title for m in output.menus] == ["김치 삼겹살 볶음"]
-    assert output.menus[0].used_selected_items == ["돼지고기 앞다리살", "배추김치"]
-    # The first model turn saw the fridge-only system prompt
-    first_turn = " ".join(str(m.content) for m in fake_llm.seen_messages[0])
-    assert "냉장고 재료 전용 모드" in first_turn
-
-
-def test_deepagents_path_no_fridge_menu_raises_422_without_fast_fallback(
+def test_no_fridge_menu_from_the_graph_raises_422(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "ai_menu_mode", "live")
@@ -236,11 +152,9 @@ def test_deepagents_path_no_fridge_menu_raises_422_without_fast_fallback(
         captured.update(kwargs)
         return MenuRecommendationAgentOutput(resolved_region="서울", fridge_only=True, menus=[])
 
-    def fast_must_not_run(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("fast pipeline must not run after NO_FRIDGE_ONLY_MENU_FOUND")
-
-    monkeypatch.setattr(menu_agent, "_run_live_langgraph_deepagent", fake_deep)
-    monkeypatch.setattr(menu_agent, "_run_fast_structured_pipeline", fast_must_not_run)
+    monkeypatch.setattr(menu_agent, "run_menu_graph", fake_deep)
+    # Phase 268: 옛 빠른 추천(후보 없이 한 번에 만들던 경로)은 없다 — 넘어갈 곳이 없다
+    assert not hasattr(menu_agent, "_run_fast_structured_pipeline")
 
     with pytest.raises(AppError) as exc_info:
         generate_menu_recommendation(
@@ -251,41 +165,6 @@ def test_deepagents_path_no_fridge_menu_raises_422_without_fast_fallback(
     assert exc_info.value.code == "NO_FRIDGE_ONLY_MENU_FOUND"
     assert exc_info.value.status_code == 422
     assert captured["request"].fridge_only is True
-
-
-def test_live_deepagent_builds_supervisor_without_price_arguments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
-    captured: dict[str, Any] = {}
-
-    def fake_build_supervisor(**kwargs: Any) -> Any:
-        captured.update(kwargs)
-        return _StubSupervisor({"structured_response": _fridge_only_output()})
-
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build_supervisor)
-    # Phase 148: 재료 2개·냉장고 재료만이면 규칙은 lite — 감독 에이전트(deep) 경로로 고정
-    from app.services import menu_graph
-
-    monkeypatch.setattr(
-        menu_graph,
-        "decide_route",
-        lambda *_a, **_k: menu_graph.Route(menu_graph.TIER_DEEP, "테스트 고정"),
-    )
-    output = menu_agent._run_live_langgraph_deepagent(
-        inventory=[
-            {"id": 101, "name": "돼지고기 앞다리살", "category": "MEAT_FISH",
-             "quantity": 1.0, "unit": "팩", "days_until_expiry": 1, "memo": None},
-            {"id": 102, "name": "배추김치", "category": "FRESH",
-             "quantity": 1.0, "unit": "포기", "days_until_expiry": 3, "memo": None},
-        ],
-        request=MenuRecommendationRequest(fridge_only=True),
-    )
-    # Phase 263: 가격 조사 인자(`enable_price_research`·`daiso_client`·`price_search_tool`)가 없다
-    assert set(captured) == {"llm", "include_web_search", "recipe_search_tool", "fridge_only"}
-    assert captured["fridge_only"] is True
-    assert output.fridge_only is True
-    assert [m.title for m in output.menus] == ["김치 삼겹살 볶음"]
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +218,10 @@ def test_fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
         progress_callback=stages.append,
     )
     assert fast_live["mart_calls"] == []
-    assert len(fast_live["llm_calls"]) == 1
+    # Phase 268: 살아 있는 추천은 그래프를 거친다 — 버터 메뉴가 빠져 쓸 메뉴가 하나뿐이면 한 번 다시
+    # 만든다(빠진 사유를 안내에 싣는다)
+    assert len(fast_live["llm_calls"]) == 2
+    assert "[다시 생성] 이전 답에서 아래 메뉴를 뺐어요." in fast_live["llm_calls"][1][2]
     _, system_prompt, user_prompt = fast_live["llm_calls"][0]
     assert "냉장고 재료 전용 모드" in system_prompt
     assert "online_shopping_options" not in system_prompt
@@ -383,18 +265,40 @@ def test_fast_pipeline_default_no_longer_prefetches_marts(fast_live: dict[str, A
     assert len(output.menus) == 2
 
 
-def test_fast_pipeline_fridge_only_no_menu_raises_422_once(fast_live: dict[str, Any]) -> None:
+def test_fridge_only_without_a_usable_model_menu_falls_back_to_catalog_menus(
+    fast_live: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 268: 옛 빠른 추천은 쓸 메뉴가 없으면 바로 422 였다. 이제는 그래프의 안전장치가
+    언제나 적용된다 — 모델의 메뉴가 모두 빠지면 한 번 다시 만들고, 그래도 없으면 실제 요리 목록의
+    후보(냉장고 재료로 만들 수 있는 것)로 대신 만든다. 만들 후보도 없을 때만 422 다."""
+    from app.services import menu_graph
+
     fast_live["output"] = MenuRecommendationAgentOutput(
         menus=[_fridge_only_output().menus[1]]  # butter menu only -> filtered out
     )
+    output, _ = generate_menu_recommendation(
+        household=SimpleNamespace(region_name="서울", preferred_marts=None),
+        active_items=_items(),
+        request=MenuRecommendationRequest(fridge_only=True),
+    )
+    assert len(fast_live["llm_calls"]) == 2  # 한 번만 다시 만든다(모델 대체 재시도 없음)
+    assert output.menus and all(menu_graph.is_catalog_fallback_menu(m) for m in output.menus)
+    assert all(not m.missing_ingredients for m in output.menus)
+    assert menu_graph.CATALOG_FALLBACK_NOTICE in (output.fallback_notice or "")
+
+    # 후보를 만들 수 없는 냉장고(그대로 먹는 재료뿐)면 전과 같이 422
+    fast_live["llm_calls"].clear()
+    fruit = [
+        SimpleNamespace(id=201, name="샤인머스켓", category="FRESH", quantity=1, unit="송이",
+                        expiry_date=None, memo=None),
+    ]
     with pytest.raises(AppError) as exc_info:
         generate_menu_recommendation(
             household=SimpleNamespace(region_name="서울", preferred_marts=None),
-            active_items=_items(),
+            active_items=fruit,
             request=MenuRecommendationRequest(fridge_only=True),
         )
     assert exc_info.value.code == "NO_FRIDGE_ONLY_MENU_FOUND"
-    assert len(fast_live["llm_calls"]) == 1  # no wasteful model fallback retries
 
 
 def test_fast_pipeline_youtube_api_enrichment_and_oembed_verification(

@@ -230,10 +230,8 @@ fn prompt_sentences_match_the_shared_fixture() {
     );
     assert!(RESEARCH_BLOCK_HEADER_CANDIDATES.contains("후보 요리 중 일부"));
     assert!(RESEARCH_BLOCK_HEADER_CANDIDATES.contains("링크가 없는 요리는 URL을 null로 둡니다"));
-    assert_eq!(
-        RESEARCH_CANDIDATE_TITLES as u64,
-        p["RESEARCH_CANDIDATE_TITLES"].as_u64().unwrap()
-    );
+    // Phase 268: 후보 앞쪽 5개로 질의를 만들던 상수는 없앴다(검색은 고른 뒤에 — phase268)
+    assert!(p.get("RESEARCH_CANDIDATE_TITLES").is_none());
     assert_eq!(
         RESEARCH_CANDIDATE_MIN as u64,
         p["RESEARCH_CANDIDATE_MIN"].as_u64().unwrap()
@@ -516,40 +514,30 @@ fn request_conditions_keep_only_what_the_model_needs() {
     }
 }
 
+/// Phase 268: 레시피 검색 질의는 재료 이름으로만 만든다(후보 없이 메뉴를 만드는 요청에서만 쓴다). 후보 이름으로
+/// 만들던 질의는 없앴다 — 후보가 보이는 요청은 고른 뒤에 그 제목으로 검색한다(`phase268_post_pick_links.rs`).
 #[test]
-fn recipe_research_query_uses_candidate_titles_when_there_are_three() {
+fn recipe_research_query_uses_ingredient_names() {
     let fx = fixture();
     let cases = fx["research_queries"].as_array().unwrap();
-    assert!(cases.len() >= 6);
+    assert!(cases.len() >= 2);
     for c in cases {
-        let titles = strs(&c["candidate_titles"]);
-        let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+        assert!(c.get("candidate_titles").is_none());
         let fridge_only = c["fridge_only"].as_bool().unwrap();
         let names = c["names"].as_str().unwrap();
-        let q = recipe_research_prompt(names, fridge_only, &refs);
+        let q = recipe_research_prompt(names, fridge_only);
         assert_eq!(q, c["expected"].as_str().unwrap());
-        if refs.len() >= RESEARCH_CANDIDATE_MIN {
-            assert!(
-                q.starts_with("다음 한국 가정식의 실제 한국어 레시피 URL"),
-                "{q}"
-            );
-            assert!(q.contains("목록에 없는 요리는 추가하지 마세요."));
-            assert!(!q.contains(names), "{q}");
-            // 앞에서 5개까지만
-            for (i, t) in refs.iter().enumerate() {
-                assert_eq!(q.contains(t), i < RESEARCH_CANDIDATE_TITLES, "{t}: {q}");
-            }
-        } else {
-            assert!(q.starts_with(&format!("냉장고 재료({names})로")), "{q}");
-        }
-        // 냉장고 재료 전용 꼬리 문장은 재료 이름 질의에만 붙는다(후보 질의에서는 목록의 요리를 빼게 만든다)
+        assert!(q.starts_with(&format!("냉장고 재료({names})로")), "{q}");
         assert_eq!(
             q.contains("기본 양념 외 추가 재료가 필요 없는"),
-            fridge_only && !research_uses_candidates(&refs)
+            fridge_only
         );
+    }
+    for n in 0..6 {
+        let titles = vec!["요리"; n];
         assert_eq!(
-            research_uses_candidates(&refs),
-            refs.len() >= RESEARCH_CANDIDATE_MIN
+            research_uses_candidates(&titles),
+            n >= RESEARCH_CANDIDATE_MIN
         );
     }
 }
@@ -1122,9 +1110,10 @@ fn household() -> HouseholdInfo {
     HouseholdInfo::default()
 }
 
+/// Phase 268: 후보가 3개 이상 나오는 냉장고 — 메뉴를 고르기 전에는 검색하지 않고(프롬프트에 웹검색 글이 없다),
+/// 고른 뒤에 마지막 메뉴 제목으로 한 번 검색한다.
 #[tokio::test]
-async fn research_query_is_built_from_the_candidates_chosen_before_the_search() {
-    // 후보가 3개 이상 나오는 냉장고: 검색 질의는 재료 이름이 아니라 후보 요리 이름으로 만든다
+async fn search_runs_after_the_pick_with_the_final_titles() {
     let items = vec![
         item(1, "돼지고기", 2),
         item(2, "김치", 20),
@@ -1138,7 +1127,7 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
         vec![owned(
             "돼지고기 김치찌개",
             &[("돼지고기", 1), ("김치", 2)],
-            Some("https://www.10000recipe.com/recipe/1"),
+            None,
         )],
     );
     let r = fast_run(
@@ -1149,48 +1138,27 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
         household(),
     )
     .await;
-    assert_eq!(
-        r.searches.len(),
-        1,
-        "레시피 검색 한 번(Phase 263: 가격 검색 없음)"
-    );
-    let recipe_query = &r.searches[0];
+    assert_eq!(r.searches.len(), 1, "고른 뒤 검색 한 번: {:?}", r.searches);
+    let query = &r.searches[0];
     assert!(
-        recipe_query.starts_with("다음 한국 가정식의 실제 한국어 레시피 URL"),
-        "{recipe_query}"
+        query.starts_with("다음 요리의 레시피 페이지를 찾아 주세요: "),
+        "{query}"
     );
-    assert!(recipe_query.contains("목록에 없는 요리는 추가하지 마세요."));
-    // 질의의 요리 이름 = 프롬프트 후보 줄의 앞 5개
-    let block = r
-        .prompt
-        .lines()
-        .find(|l| l.starts_with(CANDIDATE_BLOCK_HEAD))
-        .expect("후보 줄");
-    let listed: Vec<&str> = block[CANDIDATE_BLOCK_HEAD.len()..]
-        .split(", ")
-        // Phase 267: 후보는 `제목[20분](…)` 꼴이다
-        .map(|p| p.split(['[', '(']).next().unwrap())
-        .collect();
-    assert!(listed.len() >= RESEARCH_CANDIDATE_MIN, "{block}");
-    let expected: Vec<&str> = listed
-        .iter()
-        .take(RESEARCH_CANDIDATE_TITLES)
-        .copied()
-        .collect();
+    assert!(query.contains("목록에 없는 요리는 추가하지 마세요."));
+    // 질의의 요리 이름 = 돌려준 메뉴 제목(채운 메뉴 포함) 그대로
+    let titles: Vec<&str> = r.out.menus.iter().map(|m| m.title.as_str()).collect();
     assert!(
-        recipe_query.contains(&format!(": {}. 목록에", expected.join(", "))),
-        "{recipe_query}\n{block}"
+        query.contains(&format!(": {}. 요리마다", titles.join(", "))),
+        "{query}\n{titles:?}"
     );
-    // Phase 263: 가격 질의가 없다 — 검색은 레시피 검색 한 번뿐이다
-    assert_eq!(r.searches.len(), 1, "{:?}", r.searches);
-    // 프롬프트: 웹검색 글은 후보 머리말 아래 표시 줄 안에, 후보 구역 앞에 있다
+    // 프롬프트: 웹검색 글·머리말이 없고, 후보 구역과 할 일 문장은 그대로다
+    assert!(!r.prompt.contains(RESEARCH_BLOCK_START), "{}", r.prompt);
+    assert!(!r.prompt.contains("웹검색 참고("), "{}", r.prompt);
     let pos = |s: &str| {
         r.prompt
             .find(s)
             .unwrap_or_else(|| panic!("{s}\n{}", r.prompt))
     };
-    assert!(pos(RESEARCH_BLOCK_HEADER_CANDIDATES) < pos(CANDIDATE_BLOCK_HEAD));
-    assert!(!r.prompt.contains("웹검색 참고(가격)"), "{}", r.prompt);
     assert!(pos(CANDIDATE_BLOCK_HEAD) < pos(CANDIDATE_TASK_SENTENCE_STRICT));
     assert!(!r.prompt.contains(RESEARCH_DISH_RULE));
     assert!(r.prompt.ends_with(&format!("- {DATA_ONLY_GUARD}")));
@@ -1295,9 +1263,10 @@ async fn fridge_only_candidate_query_has_no_tail_and_the_block_has_no_plus_legen
         ..Default::default()
     };
     let r = fast_run(true, &items, output, &request, household()).await;
-    assert_eq!(r.searches.len(), 1, "레시피만");
+    // Phase 268: 검색은 고른 뒤 한 번 — 마지막 메뉴 제목만 실은 질의
+    assert_eq!(r.searches.len(), 1, "고른 뒤 한 번");
     assert!(
-        r.searches[0].starts_with("다음 한국 가정식의 실제 한국어 레시피 URL"),
+        r.searches[0].starts_with("다음 요리의 레시피 페이지를 찾아 주세요: "),
         "{}",
         r.searches[0]
     );
@@ -1310,9 +1279,7 @@ async fn fridge_only_candidate_query_has_no_tail_and_the_block_has_no_plus_legen
         .unwrap_or_else(|| panic!("후보 줄\n{}", r.prompt));
     assert!(!block.contains('+'), "{block}");
     assert!(!r.prompt.contains("'+' 뒤는 사야 하는 재료"));
-    assert!(r.prompt.contains(&format!(
-        "{RESEARCH_BLOCK_HEADER_CANDIDATES}\n{RESEARCH_BLOCK_START}"
-    )));
+    assert!(!r.prompt.contains(RESEARCH_BLOCK_START), "{}", r.prompt);
     let lines: Vec<&str> = r.prompt.lines().collect();
     assert!(lines.contains(&"- 조리 시간은 30분 이내인 요리만 고릅니다."));
     assert!(
@@ -1400,12 +1367,9 @@ async fn empty_recipe_links_are_filled_even_when_the_search_ran() {
     assert!(!r.searches.is_empty());
     for m in &r.out.menus {
         let url = m.recipe_url.as_deref().expect("recipe_url");
-        if m.title == "계란말이" {
-            // 모델이 준 링크는 그대로
-            assert_eq!(url, "https://www.10000recipe.com/recipe/2");
-        } else {
-            assert!(url.contains("10000recipe.com/recipe/list.html?q="), "{url}");
-            assert_eq!(m.recipe_source, "만개의레시피 검색");
-        }
+        // Phase 268: 검색 글 없이 고른 요청에서 모델이 적은 링크(계란말이의 …/recipe/2)는 확인할 길이 없어
+        // 쓰지 않는다. 고른 뒤 검색의 답(가짜 답에는 주소가 없다)에서도 못 찾았으니 모두 검색 페이지 링크다.
+        assert!(url.contains("10000recipe.com/recipe/list.html?q="), "{url}");
+        assert_eq!(m.recipe_source, "만개의레시피 검색");
     }
 }

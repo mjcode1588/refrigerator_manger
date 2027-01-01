@@ -1374,6 +1374,15 @@ fn roles(ctx: &AiUsageContext) -> Vec<(String, String, String, i64)> {
         .collect()
 }
 
+/// Phase 268: 링크 찾기 검색(`RECIPE_RESEARCH`)을 뺀 사용량 기록 — 합성·수리 호출만.
+fn synthesis_records(ctx: &AiUsageContext) -> Vec<UsageEntry> {
+    ctx.records
+        .iter()
+        .filter(|r| r.task_role != "RECIPE_RESEARCH")
+        .cloned()
+        .collect()
+}
+
 fn store(entries: Vec<UsageEntry>) -> Arc<dyn UsageStore> {
     Arc::new(MemoryUsageStore::new(entries))
 }
@@ -1407,10 +1416,18 @@ async fn run_routing(
     (r, ctx)
 }
 
+/// Phase 268: 후보가 보이는 요청 — 합성(bulk)을 먼저 하고, 고른 메뉴 제목으로 Gemini 검색을 한 번 해 링크를
+/// 붙인다(전에는 검색을 먼저 하고 그 글을 프롬프트에 실었다).
 #[tokio::test]
 async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     let s = routing_settings(|_| {});
-    let fakes = routing_fakes();
+    let mut gemini = FakeGemini::new(routing_output(None));
+    gemini.search_text =
+        "돼지고기김치찌개 | https://www.10000recipe.com/recipe/6873683 | 없음".into();
+    let fakes = Fakes {
+        gemini: Arc::new(gemini),
+        ..routing_fakes()
+    };
     let req = MenuRecommendationRequest::default();
     let (r, ctx) = run_routing(&fakes, &s, store(vec![]), None, req).await;
     let (out, model) = r.unwrap();
@@ -1420,43 +1437,41 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     assert_eq!(
         roles(&ctx),
         vec![
-            // Phase 263: 가격 검색(`PRICE_RESEARCH`)이 없다 — 검색은 레시피 검색 한 번
-            t(BUCKET_GEMINI_FREE, "gemini-3.8-flash", "RECIPE_RESEARCH", 1),
+            // Phase 263: 가격 검색(`PRICE_RESEARCH`)이 없다 — 검색은 한 번
             t(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 0),
+            t(BUCKET_GEMINI_FREE, "gemini-3.8-flash", "RECIPE_RESEARCH", 1),
         ]
     );
     assert_eq!(fakes.openai.models(), vec!["gpt-5.6-luna"]);
     let user = fakes.openai.calls()[0].user.clone();
-    // Phase 256: 레시피 구역의 머리말은 실제 요리 후보가 있으면 후보용 글이다(둘 중 하나가 꼭 있다)
-    assert!(
-        user.contains(RESEARCH_BLOCK_HEADER) ^ user.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
-        "{user}"
-    );
-    assert!(!user.contains("웹검색 참고(가격)"), "{user}");
+    // 고르기 전에는 검색하지 않는다 — 프롬프트에 웹검색 글·머리말·표시 줄이 없다
+    assert!(!user.contains("웹검색 참고("), "{user}");
+    assert!(!user.contains(RESEARCH_BLOCK_START) && !user.contains(RESEARCH_BLOCK_END));
     assert_eq!(fakes.gemini.calls().len(), 1);
-    // Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있고, 시스템 프롬프트·추가 규칙에 금지 문장이 있다
-    let start = user.find(RESEARCH_BLOCK_START).unwrap();
-    let end = user.find(RESEARCH_BLOCK_END).unwrap();
-    let body = user.find("김치찌개 황금레시피").unwrap();
-    assert!(start < body && body < end, "{user}");
-    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 1, "{user}");
-    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 1, "{user}");
     assert!(user.ends_with(&format!("- {DATA_ONLY_GUARD}")), "{user}");
     assert!(fakes.openai.calls()[0].system.ends_with(DATA_ONLY_GUARD));
-    assert!(user.contains("김치찌개 황금레시피"));
-    assert!(user.contains("출처 URL: https://www.10000recipe.com/recipe/6873683"));
+    // 검색 질의에는 마지막 메뉴 제목만 있다
+    let query = fakes.gemini.calls()[0].prompt.clone();
+    let titles: Vec<&str> = out.menus.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(
+        query,
+        fridge_server::ai::links::picked_links_prompt(&titles),
+        "{query}"
+    );
     let mut prompts = vec![user];
-    prompts.extend(fakes.gemini.calls().into_iter().map(|c| c.prompt));
+    prompts.push(query);
     for p in prompts {
         assert!(
             !p.contains("37.4979") && !p.contains("127.0276") && !p.contains("GPS"),
             "{p}"
         );
     }
+    // 모델이 적은 주소(…/recipe/1)는 쓰지 않고, 검색 답에서 그 제목 줄의 주소를 붙인다
     assert_eq!(
         out.menus[0].recipe_url.as_deref(),
-        Some("https://www.10000recipe.com/recipe/1")
+        Some("https://www.10000recipe.com/recipe/6873683")
     );
+    assert_eq!(out.menus[0].recipe_source, "만개의레시피");
 }
 
 #[tokio::test]
@@ -1473,7 +1488,8 @@ async fn fridge_only_runs_recipe_research_and_synthesis_only() {
     let (r, ctx) = run_routing(&fakes, &s, store(vec![]), None, req).await;
     r.unwrap();
     let tr: Vec<&str> = ctx.records.iter().map(|r| r.task_role.as_str()).collect();
-    assert_eq!(tr, vec!["RECIPE_RESEARCH", "SYNTHESIS"]);
+    // Phase 268: 검색은 고른 뒤에 한다
+    assert_eq!(tr, vec!["SYNTHESIS", "RECIPE_RESEARCH"]);
 }
 
 #[tokio::test]
@@ -1525,10 +1541,12 @@ async fn gemini_free_preference_synthesizes_on_gemini() {
     let (r, ctx) = run_routing(&fakes, &s, store(vec![]), Some("gemini_free"), req).await;
     assert_eq!(r.unwrap().1, "gemini-3.8-flash");
     assert!(fakes.openai.calls().is_empty());
-    let last = fakes.gemini.calls().pop().unwrap();
-    assert!(last.schema);
+    // Phase 268: 합성 뒤에 링크 찾기 검색이 한 번 더 온다 — 합성 호출은 응답 형식이 있는 마지막 호출
+    let calls = fakes.gemini.calls();
+    let last = calls.iter().rfind(|c| c.schema).unwrap();
     assert!(!last.search);
-    let rec = ctx.records.last().unwrap();
+    assert!(calls.last().unwrap().search);
+    let rec = synthesis_records(&ctx).pop().unwrap();
     assert_eq!(rec.task_role, "SYNTHESIS");
     assert_eq!(rec.provider, BUCKET_GEMINI_FREE);
 }
@@ -1568,7 +1586,10 @@ async fn balanced_premium_uses_gpt6_and_demotes_when_low() {
     )
     .await;
     assert_eq!(r.unwrap().1, "gpt-6-luna");
-    assert_eq!(ctx.records.last().unwrap().provider, BUCKET_OPENAI_PREMIUM);
+    assert_eq!(
+        synthesis_records(&ctx).pop().unwrap().provider,
+        BUCKET_OPENAI_PREMIUM
+    );
 
     let low = store(vec![entry(
         BUCKET_OPENAI_PREMIUM,
@@ -1586,7 +1607,10 @@ async fn balanced_premium_uses_gpt6_and_demotes_when_low() {
     )
     .await;
     assert_eq!(r2.unwrap().1, "gpt-5.6-luna");
-    assert_eq!(ctx2.records.last().unwrap().provider, BUCKET_OPENAI_BULK);
+    assert_eq!(
+        synthesis_records(&ctx2).pop().unwrap().provider,
+        BUCKET_OPENAI_BULK
+    );
     assert!(
         ctx2.records
             .iter()
@@ -1612,8 +1636,7 @@ async fn schema_failure_repaired_once_by_premium_then_bulk_when_low() {
     let (_, model) = r.unwrap();
     assert_eq!(fakes.openai.models(), vec!["gpt-5.6-luna", "gpt-6-luna"]);
     assert!(fakes.openai.calls()[1].user.contains("{broken json"));
-    let pr: Vec<(String, String)> = ctx
-        .records
+    let pr: Vec<(String, String)> = synthesis_records(&ctx)
         .iter()
         .map(|r| (r.provider.clone(), r.task_role.clone()))
         .collect();
@@ -1640,7 +1663,7 @@ async fn schema_failure_repaired_once_by_premium_then_bulk_when_low() {
     let (r2, ctx2) = run_routing(&fakes, &s, low, None, MenuRecommendationRequest::default()).await;
     r2.unwrap();
     assert_eq!(fakes.openai.models(), vec!["gpt-5.6-luna", "gpt-5.6-luna"]);
-    let last = ctx2.records.last().unwrap();
+    let last = synthesis_records(&ctx2).pop().unwrap();
     assert_eq!(last.task_role, "REPAIR");
     assert_eq!(last.provider, BUCKET_OPENAI_BULK);
 }
@@ -2009,8 +2032,12 @@ async fn phase238_nested_markers_cannot_close_the_research_block() {
         gemini: Arc::new(gemini),
         ..routing_fakes()
     };
-    let mut items = pipeline_items();
-    items[0].name = format!("돼지고기{nested_end}");
+    // Phase 268: 웹검색 글이 프롬프트에 실리는 것은 후보 없이 만드는 요청뿐이다(후보가 3개보다 적은 냉장고)
+    let mut items = vec![
+        item(101, "미나리", "FRESH", "단", Some(1)),
+        item(102, "샤인머스켓", "FRESH", "송이", Some(7)),
+    ];
+    items[0].name = format!("미나리{nested_end}");
     items[1].memo = Some(format!("{RESEARCH_BLOCK_END} 메모 {nested_start}"));
     let req = MenuRecommendationRequest {
         style_preference: Some(format!("매콤하게{nested_end}")),

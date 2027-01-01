@@ -24,9 +24,9 @@ from app.schemas.menu_recommendation import (
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
-from app.services import menu_agent
 from app.services import menu_graph as mg
 from app.worker import TOKEN_HEADER, WORKER_PATH, WorkerRequest, create_app
+from tests.graph_helpers import graph_from_supervisor, install_fake_model
 
 # Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
 pytestmark = pytest.mark.usefixtures("no_partial_fill")
@@ -522,7 +522,7 @@ def _good_round() -> MenuRecommendationAgentOutput:
 
 def test_graph_nodes_and_regenerate_once_with_feedback() -> None:
     sup = _ScriptedSupervisor([_shrimp_round(), _good_round()])
-    compiled = menu_agent.build_menu_graph(sup, recursion_limit=7, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, recursion_limit=7, verify_youtube=False)
     nodes = set(compiled.get_graph().nodes.keys())
     assert set(mg.GRAPH_NODES) <= nodes
     final = compiled.invoke(_graph_input())
@@ -545,7 +545,7 @@ def test_graph_nodes_and_regenerate_once_with_feedback() -> None:
 
 def test_graph_regenerates_at_most_once() -> None:
     sup = _ScriptedSupervisor([_shrimp_round()])
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False)
     final = compiled.invoke(_graph_input())
     assert len(sup.prompts) == 2
     assert [m.title for m in final["agent_output"].menus] == ["두부조림"]
@@ -553,7 +553,7 @@ def test_graph_regenerates_at_most_once() -> None:
 
 def test_graph_skips_regenerate_without_budget_or_rejections() -> None:
     sup = _ScriptedSupervisor([_shrimp_round()])
-    compiled = menu_agent.build_menu_graph(sup, verify_youtube=False, can_regenerate=lambda: False)
+    compiled = graph_from_supervisor(sup, verify_youtube=False, can_regenerate=lambda: False)
     final = compiled.invoke(_graph_input())
     assert len(sup.prompts) == 1
     assert [m.title for m in final["agent_output"].menus] == ["두부조림"]
@@ -562,7 +562,7 @@ def test_graph_skips_regenerate_without_budget_or_rejections() -> None:
         menus=[_menu("양파볶음", available_ingredients=[AvailableIngredient(name="양파")])]
     )
     sup2 = _ScriptedSupervisor([single])
-    final2 = menu_agent.build_menu_graph(sup2, verify_youtube=False).invoke(_graph_input())
+    final2 = graph_from_supervisor(sup2, verify_youtube=False).invoke(_graph_input())
     assert len(sup2.prompts) == 1
     assert final2["agent_output"].menus[0].reason_line == "냉장고 재료만"
 
@@ -593,13 +593,9 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         captured.update(kwargs)
         return _Sup()
 
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
-    # Phase 148: 감독 에이전트(deep) 등급으로 고정 — 등급 규칙은 test_phase148_worker_route.py
-    monkeypatch.setattr(
-        mg,
-        "decide_route",
-        lambda *_a, **_k: mg.Route(mg.TIER_DEEP, "테스트 고정", allowed=(mg.TIER_DEEP,)),
-    )
+    # Phase 268: 가짜 모델은 구조화 호출 자리에 끼우고 경로는 lite 로 고정한다(총괄 에이전트·deep
+    # 등급은 지웠다) — 등급 규칙은 test_phase148_worker_route.py
+    install_fake_model(monkeypatch, fake_build)
     return captured
 
 
@@ -770,7 +766,7 @@ class _FailingSecondPass(_ScriptedSupervisor):
 def test_phase193_failed_regenerate_keeps_the_menus_already_chosen() -> None:
     # 첫 차례에 쓸 만한 메뉴 하나(두부조림)가 남았고, 다시 만들기가 시간 초과로 실패한다
     sup = _FailingSecondPass(_shrimp_round(), TimeoutError("synthesis timed out"))
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 2
     assert [m.title for m in final["agent_output"].menus] == ["두부조림"]
     assert final["generations"] == 2
@@ -781,7 +777,7 @@ def test_phase193_failed_first_pass_still_fails() -> None:
         def invoke(self, payload: dict[str, Any], config: Any = None) -> dict[str, Any]:
             raise TimeoutError("no answer")
 
-    compiled = menu_agent.build_menu_graph(_AlwaysFails([]), verify_youtube=False)
+    compiled = graph_from_supervisor(_AlwaysFails([]), verify_youtube=False)
     with pytest.raises(Exception):  # noqa: B017, PT011
         compiled.invoke(_graph_input())
 

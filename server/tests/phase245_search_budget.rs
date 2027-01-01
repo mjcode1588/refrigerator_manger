@@ -204,38 +204,54 @@ fn assert_no_price_step(r: &Run) {
     assert!(!text.contains("price_krw"), "{text}");
 }
 
-/// 남은 횟수가 넉넉해도 검색은 레시피 한 번뿐이다(예전: 레시피·가격 두 번).
+/// 남은 횟수가 넉넉하면 검색은 한 번뿐이다(예전: 레시피·가격 두 번).
+/// Phase 268: 후보가 보이는 요청이라 그 한 번은 메뉴를 고른 **뒤** — 마지막 메뉴 제목으로 링크를 찾는 검색이다.
 #[tokio::test]
 async fn plenty_of_budget_still_searches_once() {
     let s = settings(|_| {});
     let r = run(&s, 0, false).await;
     assert_eq!(r.search_calls(), 1);
-    assert!(r.fakes.gemini.calls()[0].prompt.contains("레시피 URL"));
+    let query = r.fakes.gemini.calls()[0].prompt.clone();
+    assert!(
+        query.starts_with("다음 요리의 레시피 페이지를 찾아 주세요: "),
+        "{query}"
+    );
     assert_eq!(r.recorded_searches(), 1);
     assert_eq!(r.stored_searches(), 1);
     assert_eq!(r.research_roles(), vec![TASK_RECIPE_RESEARCH]);
     assert_eq!(r.trace()["search_calls"], 1);
-    assert!(r.stages().contains(&"recipe_research".to_string()));
+    assert!(!r.stages().contains(&"recipe_research".to_string()));
+    assert_eq!(r.stages().last().map(String::as_str), Some("attach_links"));
     let prompt = r.synthesis_prompt();
-    // Phase 256: 레시피 구역의 머리말은 실제 요리 후보가 있으면 후보용 글이다(둘 중 하나가 꼭 있다)
-    assert!(
-        prompt.contains(RESEARCH_BLOCK_HEADER) ^ prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
-        "{prompt}"
-    );
-    assert_eq!(prompt.matches(RESEARCH_BLOCK_START).count(), 1);
+    // 고르기 전에는 검색하지 않는다 — 프롬프트에 웹검색 글이 없다
+    assert!(!prompt.contains(RESEARCH_BLOCK_START), "{prompt}");
+    assert!(!prompt.contains("웹검색 참고("), "{prompt}");
     assert_no_price_step(&r);
-    assert_eq!(r.out.menus.len(), 1);
-    assert_eq!(
-        r.out.menus[0].recipe_url.as_deref(),
-        Some("https://www.10000recipe.com/recipe/1")
-    );
+    assert!(!r.out.menus.is_empty());
+    // 검색 글 없이 모델이 적은 주소는 쓰지 않는다. 가짜 검색 답에 주소가 없으니 검색 페이지 링크다.
+    for m in &r.out.menus {
+        assert!(
+            m.recipe_url
+                .as_deref()
+                .unwrap()
+                .starts_with("https://www.10000recipe.com/recipe/list.html?q="),
+            "{:?}",
+            m.recipe_url
+        );
+    }
+    let t = r.trace();
+    assert_eq!(t["links"]["searched"], r.out.menus.len());
+    assert_eq!(t["links"]["attached"], 0);
+    assert_eq!(t["links"]["skipped_quota"], 0);
 }
 
-/// 예전 예비분 경계(남은 8·7회)에서도 똑같이 한 번 검색한다 — 규칙이 없다.
+/// 예전 예비분 경계(남은 8·7회)에서도 똑같이 한 번 검색한다.
+/// Phase 268: 남은 검색이 예비분(`AI_LINK_SEARCH_RESERVE`, 기본 4회) 이하면 고른 뒤 검색을 하지 않는다(안내 없음) — 남은
+/// 검색은 후보 없이 메뉴를 찾아야 하는 요청에 남긴다.
 #[tokio::test]
 async fn old_reserve_boundaries_make_no_difference() {
     let s = settings(|_| {});
-    for used in [11, 12, 18] {
+    for used in [11, 12, 15] {
         let r = run(&s, used, false).await;
         assert_eq!(r.search_calls(), 1, "used={used}");
         assert_eq!(r.recorded_searches(), 1, "used={used}");
@@ -243,9 +259,28 @@ async fn old_reserve_boundaries_make_no_difference() {
         assert_no_price_step(&r);
         assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
     }
+    for used in [16, 18, 19] {
+        let r = run(&s, used, false).await;
+        assert_eq!(r.search_calls(), 0, "used={used}");
+        assert_eq!(r.recorded_searches(), 0, "used={used}");
+        assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
+        let t = r.trace();
+        assert_eq!(t["links"]["searched"], 0, "used={used}");
+        assert_eq!(
+            t["links"]["skipped_quota"],
+            r.out.menus.len(),
+            "used={used}"
+        );
+        assert!(
+            r.out
+                .fallback_notice
+                .as_deref()
+                .is_none_or(|n| !n.contains("웹검색"))
+        );
+    }
 }
 
-/// 냉장고 재료 전용도 같다: 레시피 검색 한 번.
+/// 냉장고 재료 전용도 같다: 검색 한 번.
 #[tokio::test]
 async fn fridge_only_searches_once_too() {
     let s = settings(|_| {});
@@ -266,17 +301,15 @@ async fn exhausted_budget_keeps_existing_behaviour() {
     assert_eq!(r.search_calls(), 0);
     assert_eq!(r.recorded_searches(), 0);
     assert!(r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
+    // Phase 268: 고른 뒤에 생긴 안내도 결과에 실린다
+    assert!(
+        r.out
+            .fallback_notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("무료 웹검색 한도")
+    );
+    assert_eq!(r.trace()["links"]["skipped_quota"], r.out.menus.len());
     assert_no_price_step(&r);
-    assert_eq!(r.out.menus.len(), 1);
-}
-
-/// 마지막 1회는 레시피 검색이 쓴다(소진 안내 없음).
-#[tokio::test]
-async fn last_search_goes_to_recipe() {
-    let s = settings(|_| {});
-    let r = run(&s, 19, false).await;
-    assert_eq!(r.search_calls(), 1);
-    assert_eq!(r.research_roles(), vec![TASK_RECIPE_RESEARCH]);
-    assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
-    assert_no_price_step(&r);
+    assert!(!r.out.menus.is_empty());
 }

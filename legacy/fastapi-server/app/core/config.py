@@ -96,6 +96,8 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-6-luna"
     openai_fallback_models: str = "gpt-4.1-mini,gpt-4o-mini"
     ai_menu_mode: str = "live"  # "live" | "stub"
+    # Phase 268: 이 서버(워커 포함)에서는 두 값이 같은 경로다(LangGraph 그래프). Rust 서버에서만
+    # `deepagents` 가 "워커에 맡긴다"는 뜻이다.
     ai_menu_pipeline: str = "fast"  # "fast" | "deepagents"
     ai_menu_timeout_seconds: int = 75
     ai_menu_recursion_limit: int = 15
@@ -129,12 +131,15 @@ class Settings(BaseSettings):
     ai_strict_free_tier_guard: bool = True
     ai_quota_safety_margin_percent: int = 10
     ai_quota_low_percent: int = 80
+    # Phase 268: 고른 요리의 링크 찾기는 오늘 남은 검색 수가 이 수 이하면 하지 않는다(남은 검색은
+    # 후보 없이 메뉴를 찾아야 하는 요청에 남긴다). 0 이면 검색 한도가 끝날 때까지 한다.
+    ai_link_search_reserve: int = 4
     ai_premium_min_remaining_tokens: int = 60_000
     ai_menu_estimated_tokens_per_run: int = 40_000
     ai_max_output_tokens_per_call: int = 4000
     ai_usage_log_retention_days: int = 90
-    # Phase 148: 워커 LangGraph 결정 노드 — rules(기본, 비용 0) |
-    # model(규칙 결과가 애매할 때만 가장 싼 버킷 모델에 짧게 물음)
+    # Phase 148: 워커 LangGraph 결정 노드 — rules(규칙 표, 비용 0).
+    # Phase 268: `model`(애매할 때 결정 모델에 물음)은 지웠다 — 값은 받되 무시한다(규칙 표만 쓴다).
     ai_decision_mode: str = "rules"
     # Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도
     # 프롬프트의 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.

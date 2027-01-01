@@ -160,6 +160,8 @@ struct TraceState {
     catalog_choice: Option<(usize, usize)>,
     /// Phase 257: 제공자가 요청마다 만든 응답 형식을 거절해 고정 형식으로 다시 부른 실행인지
     catalog_schema_fallback: bool,
+    /// Phase 268: 고른 요리의 링크 찾기 수치(그 단계가 링크가 필요한 메뉴를 본 실행에만 있다)
+    links: Option<crate::ai::links::LinkCounts>,
 }
 
 /// Phase 242: 추천 한 번의 실행 요약을 모으는 손잡이. 복사본은 같은 상태를 가리킨다 — 작업이 제한 시간으로
@@ -318,6 +320,12 @@ impl RunTrace {
         self.lock().catalog_schema_fallback = true;
     }
 
+    /// Phase 268: 고른 요리의 링크 찾기 수치. 요약에 `links {searched, cached, attached, skipped_quota}` 가
+    /// 생긴다(수치만 — 제목·주소는 담지 않는다). 워커가 한 링크 찾기는 워커 요약 `worker.links` 에 있다.
+    pub fn set_links(&self, counts: crate::ai::links::LinkCounts) {
+        self.lock().links = Some(counts);
+    }
+
     /// LLM 호출 1건(사용량 기록 1건)과 그 호출의 웹 검색 횟수.
     pub fn add_llm_call(&self, search_calls: i64) {
         let mut s = self.lock();
@@ -441,6 +449,18 @@ impl RunTrace {
         } else if s.catalog_schema_fallback {
             // Phase 257: 정책 단계 전에 끝난 실행(실패 등)에서도 남긴다
             o.insert("catalog".into(), json!({"schema_fallback": true}));
+        }
+        // Phase 268: 선택 키(링크 찾기 단계가 링크가 필요한 메뉴를 본 실행에만 있음)
+        if let Some(l) = s.links {
+            o.insert(
+                "links".into(),
+                json!({
+                    "searched": l.searched,
+                    "cached": l.cached,
+                    "attached": l.attached,
+                    "skipped_quota": l.skipped_quota,
+                }),
+            );
         }
         if let Some(code) = outcome.error_code {
             o.insert("error_code".into(), json!(sanitize_code(code)));

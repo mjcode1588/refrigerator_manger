@@ -41,6 +41,7 @@ from app.services import dish_catalog as dc
 from app.services import ingredient_match as im
 from app.services import menu_agent as ma
 from app.services import menu_graph as mg
+from tests.graph_helpers import graph_from_supervisor, install_fake_model
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 CASES: dict[str, Any] = json.loads(
@@ -780,7 +781,7 @@ def _run(
     case: dict[str, Any], outputs: list[Any] | None = None, **build: Any
 ) -> tuple[dict[str, Any], _Supervisor]:
     sup = _Supervisor(outputs if outputs is not None else [_model(case)])
-    final = ma.build_menu_graph(sup, verify_youtube=False, **build).invoke(
+    final = graph_from_supervisor(sup, verify_youtube=False, **build).invoke(
         _state(case["inventory"], case["options"])
     )
     return final, sup
@@ -1318,13 +1319,8 @@ def test_tier_generator_gets_the_candidate_system_prompt_flag() -> None:
             menus=[_menu("순두부찌개", ["순두부"], []), _menu("계란말이", ["달걀"], [])]
         )
 
-    class _NoSupervisor:
-        def invoke(self, payload: Any, config: Any = None) -> Any:
-            raise AssertionError("lite tier must not call the supervisor")
-
     case = _case("flow_cases", "two_real_menus_are_left_alone")
-    compiled = ma.build_menu_graph(
-        _NoSupervisor(),
+    compiled = graph_from_supervisor(
         verify_youtube=False,
         decide=lambda _s: mg.Route("lite", "빠르게").as_state(),
         generate_for_tier=generate,
@@ -1487,12 +1483,8 @@ def test_worker_route_fills_the_missing_slot_with_partial_fill_on(
         captured.update(kwargs)
         return _WorkerSupervisor()
 
-    monkeypatch.setattr(ma, "build_menu_supervisor", fake_build)
-    monkeypatch.setattr(
-        mg,
-        "decide_route",
-        lambda *_a, **_k: mg.Route(mg.TIER_DEEP, "테스트 고정", allowed=(mg.TIER_DEEP,)),
-    )
+    # Phase 268: 가짜 모델은 구조화 호출 자리에(총괄 에이전트·deep 등급은 지웠다)
+    install_fake_model(monkeypatch, fake_build)
     keys = ("id", "name", "category", "quantity", "unit", "days_until_expiry", "memo")
     body = {
         "inventory": [{k: v for k, v in row.items() if k in keys} for row in rows],

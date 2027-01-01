@@ -232,6 +232,7 @@ impl GeminiApi for FakeGemini {
             search_calls: if req.use_search { 1 } else { 0 },
             web_search_queries: vec![],
             grounding_urls: self.grounding_urls.clone(),
+            // Phase 268
             has_usage: true,
         };
         let usage = if *self.usage_missing.lock().unwrap() {

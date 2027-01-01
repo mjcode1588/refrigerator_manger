@@ -1,0 +1,3085 @@
+{
+ "_comment": "Phase 268: 고른 요리의 레시피 링크 찾기(고른 뒤 검색). Rust(server/src/ai/links.rs, server/tests/phase268_post_pick_links.rs)와 워커(legacy/fastapi-server/app/services/menu_links.py, tests/test_phase268_worker.py)가 같은 표를 읽는다. 기대값은 워커 함수로 만든다(만드는 글: 작업 폴더의 p268/gen268.py).",
+ "strings": {
+  "PICKED_LINKS_PROMPT_HEAD": "다음 요리의 레시피 페이지를 찾아 주세요: ",
+  "PICKED_LINKS_PROMPT_TAIL": ". 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요.",
+  "LINK_SOURCE_10000RECIPE": "만개의레시피",
+  "LINK_SOURCE_WEB": "웹 레시피",
+  "GROUNDING_REDIRECT_HOST": "vertexaisearch.cloud.google.com"
+ },
+ "numbers": {
+  "LINK_CACHE_TTL_SECONDS": 86400,
+  "LINK_CACHE_MAX_ENTRIES": 500,
+  "LINK_MAX_TITLES": 5,
+  "LINK_TITLE_MAX_CHARS": 40,
+  "LINK_SEARCH_MIN_SECONDS": 12
+ },
+ "recipe_hosts": [
+  "www.10000recipe.com",
+  "m.10000recipe.com",
+  "10000recipe.com",
+  "blog.naver.com",
+  "m.blog.naver.com",
+  "post.naver.com",
+  "m.post.naver.com",
+  "terms.naver.com",
+  "*.tistory.com",
+  "brunch.co.kr",
+  "haemukja.com",
+  "www.haemukja.com",
+  "wtable.co.kr",
+  "www.wtable.co.kr",
+  "cookpad.com",
+  "www.sempio.com",
+  "www.ottogi.co.kr",
+  "www.cj.co.kr",
+  "www.maangchi.com"
+ ],
+ "recipe_10000_hosts": [
+  "www.10000recipe.com",
+  "m.10000recipe.com",
+  "10000recipe.com"
+ ],
+ "reject_hosts": [
+  "link.naver.com",
+  "cr.naver.com",
+  "vertexaisearch.cloud.google.com"
+ ],
+ "search_query_keys": [
+  "q",
+  "query",
+  "keyword",
+  "search",
+  "search_query"
+ ],
+ "name_suffixes": [
+  "레시피",
+  "만드는법",
+  "만들기",
+  "황금레시피",
+  "요리법"
+ ],
+ "label_words": [
+  "만개의레시피",
+  "youtube",
+  "recipe",
+  "레시피",
+  "유튜브",
+  "블로그",
+  "video",
+  "link",
+  "영상",
+  "링크",
+  "주소",
+  "참고",
+  "출처",
+  "url"
+ ],
+ "prompts": [
+  {
+   "titles": [
+    "김치찌개"
+   ],
+   "expected": "다음 요리의 레시피 페이지를 찾아 주세요: 김치찌개. 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요."
+  },
+  {
+   "titles": [
+    "돼지고기김치찌개",
+    "계란말이",
+    "된장찌개"
+   ],
+   "expected": "다음 요리의 레시피 페이지를 찾아 주세요: 돼지고기김치찌개, 계란말이, 된장찌개. 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요."
+  },
+  {
+   "titles": [
+    "참치 두부 김치찌개",
+    "두부조림"
+   ],
+   "expected": "다음 요리의 레시피 페이지를 찾아 주세요: 참치 두부 김치찌개, 두부조림. 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요."
+  },
+  {
+   "titles": [
+    "요리0",
+    "요리1",
+    "요리2",
+    "요리3",
+    "요리4",
+    "요리5",
+    "요리6",
+    "요리7"
+   ],
+   "expected": "다음 요리의 레시피 페이지를 찾아 주세요: 요리0, 요리1, 요리2, 요리3, 요리4. 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요."
+  },
+  {
+   "titles": [
+    "김치\n찌개   레시피",
+    "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+   ],
+   "expected": "다음 요리의 레시피 페이지를 찾아 주세요: 김치 찌개 레시피, 가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가. 요리마다 실제 한국어 레시피 페이지 URL(만개의레시피 등) 하나와, 있으면 한국어 유튜브 레시피 영상 URL 하나를 찾아 한 줄에 하나씩 `요리 이름 | 레시피 URL | 유튜브 URL` 형식으로만 답하세요. 목록에 없는 요리는 추가하지 마세요."
+  }
+ ],
+ "link_keys": [
+  {
+   "title": "김치찌개",
+   "keys": [
+    "김치찌개"
+   ],
+   "cache_key": "김치찌개"
+  },
+  {
+   "title": "계란말이",
+   "keys": [
+    "계란말이",
+    "달걀말이"
+   ],
+   "cache_key": "계란말이"
+  },
+  {
+   "title": "달걀말이",
+   "keys": [
+    "달걀말이",
+    "계란말이"
+   ],
+   "cache_key": "계란말이"
+  },
+  {
+   "title": "돼지고기 김치찌개",
+   "keys": [
+    "돼지고기김치찌개"
+   ],
+   "cache_key": "돼지고기김치찌개"
+  },
+  {
+   "title": "참치 두부 김치찌개",
+   "keys": [
+    "참치두부김치찌개",
+    "김치찌개"
+   ],
+   "cache_key": "김치찌개"
+  },
+  {
+   "title": "매콤 제육볶음",
+   "keys": [
+    "매콤제육볶음",
+    "제육볶음"
+   ],
+   "cache_key": "제육볶음"
+  },
+  {
+   "title": "우리집 비밀 볶음",
+   "keys": [
+    "우리집비밀볶음"
+   ],
+   "cache_key": null
+  },
+  {
+   "title": "김치찌개(2인분)",
+   "keys": [
+    "김치찌개"
+   ],
+   "cache_key": "김치찌개"
+  },
+  {
+   "title": "A",
+   "keys": [],
+   "cache_key": null
+  },
+  {
+   "title": "된장국",
+   "keys": [
+    "된장국",
+    "두부된장국"
+   ],
+   "cache_key": "된장국"
+  }
+ ],
+ "trusted_hosts": [
+  {
+   "urls": [],
+   "expected": []
+  },
+  {
+   "urls": [
+    "https://www.foodsite.co.kr/a",
+    "http://insecure.example.net/x",
+    "https://vertexaisearch.cloud.google.com/grounding-api-redirect/zzz",
+    "https://user@evil.example.com/",
+    "not a url",
+    "https://m.recipes.example.kr/list",
+    "https://link.naver.com/bridge?url=x",
+    "https://cr.naver.com/x",
+    "https://WWW.Foodsite.co.kr/b",
+    "https://m.kr/x",
+    "https://blog.naver.com/a/1"
+   ],
+   "expected": [
+    "foodsite.co.kr",
+    "recipes.example.kr",
+    "m.kr",
+    "blog.naver.com"
+   ]
+  }
+ ],
+ "match_cases": [
+  {
+   "name": "pipe_lines",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "김치찌개 | https://www.10000recipe.com/recipe/111 | https://www.youtube.com/watch?v=abcdefghijk\n계란말이 | https://www.10000recipe.com/recipe/222 | 없음",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/111",
+     "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/222",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "markdown_links_and_trailing_punctuation",
+   "titles": [
+    "계란말이",
+    "김치찌개"
+   ],
+   "text": "- [계란말이 레시피](https://m.blog.naver.com/x/222).\n* **김치찌개**: https://www.10000recipe.com/recipe/111, 참고하세요.",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://m.blog.naver.com/x/222",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/111",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "title_line_then_url_lines",
+   "titles": [
+    "김치찌개",
+    "돼지고기김치찌개"
+   ],
+   "text": "**돼지고기김치찌개**\n* 레시피: https://www.10000recipe.com/recipe/1\n* 영상: https://youtu.be/abcdefghijk\n\n**김치찌개**\n* https://www.10000recipe.com/recipe/2",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+    }
+   ]
+  },
+  {
+   "name": "own_title_wins_over_a_shared_base_dish",
+   "titles": [
+    "김치찌개",
+    "돼지고기김치찌개"
+   ],
+   "text": "돼지고기 김치찌개 | https://www.10000recipe.com/recipe/9",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/9",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "own_title_wins_over_a_shared_base_dish_2",
+   "titles": [
+    "참치 김치찌개",
+    "김치찌개"
+   ],
+   "text": "김치찌개 | https://www.10000recipe.com/recipe/1\n참치김치찌개 | https://www.10000recipe.com/recipe/2",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "longer_unchosen_dish_does_not_attach_to_a_chosen_substring",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "돼지고기김치찌개 | https://www.10000recipe.com/recipe/22\n* 레시피: https://www.10000recipe.com/recipe/23",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "sundubu_is_not_dubu",
+   "titles": [
+    "된장찌개",
+    "두부"
+   ],
+   "text": "순두부찌개 | https://www.10000recipe.com/recipe/77",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "longer_dish_with_a_suffix",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "참치김치찌개 레시피 | https://www.10000recipe.com/recipe/9",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "a_line_naming_two_dishes_attaches_to_neither",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "김치찌개와 계란말이 모두: https://www.10000recipe.com/recipe/5 https://www.10000recipe.com/recipe/6\n계란찜, 계란말이 레시피 모음 https://www.10000recipe.com/recipe/3",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "name_with_generic_suffix",
+   "titles": [
+    "김치찌개",
+    "계란말이",
+    "두부조림",
+    "된장찌개",
+    "제육볶음"
+   ],
+   "text": "김치찌개 레시피 | https://www.10000recipe.com/recipe/1\n계란말이 만드는 법: https://www.10000recipe.com/recipe/2\n두부조림 황금레시피 - https://www.10000recipe.com/recipe/3\n된장찌개 만들기 https://www.10000recipe.com/recipe/4\n제육볶음 요리법｜https://www.10000recipe.com/recipe/5",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/3",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/4",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/5",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "markdown_link_names",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "- [김치찌개](https://www.10000recipe.com/recipe/1)\n- [계란말이 황금레시피 - 만개의레시피](https://www.10000recipe.com/recipe/2).",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "table_rows",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "| 요리 이름 | 레시피 URL | 유튜브 URL |\n|---|---|---|\n| 1. 김치찌개 | https://www.10000recipe.com/recipe/1 | https://www.youtube.com/watch?v=abcdefghijk |\n| 2. 계란말이 | https://www.10000recipe.com/recipe/2 | - |",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "table_rows_with_a_number_column",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "| 번호 | 요리 | 링크 |\n|---|---|---|\n| 1 | 김치찌개 | https://www.10000recipe.com/recipe/1 |\n| 2 | 계란말이 | https://www.10000recipe.com/recipe/2 |",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "numbered_lists",
+   "titles": [
+    "김치찌개",
+    "계란말이",
+    "두부조림",
+    "된장찌개"
+   ],
+   "text": "1) 김치찌개 - https://www.10000recipe.com/recipe/1\n(2) 계란말이 — https://www.10000recipe.com/recipe/2\n③ 두부조림 https://www.10000recipe.com/recipe/3\n4. **된장찌개** (2인분): https://www.10000recipe.com/recipe/4\n5. 순두부찌개 - https://www.10000recipe.com/recipe/5\n1.5배 김치찌개 | https://www.10000recipe.com/recipe/6",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/3",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/4",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "full_width_and_cjk_punctuation",
+   "titles": [
+    "김치찌개",
+    "계란말이"
+   ],
+   "text": "김치찌개 ｜ https://www.10000recipe.com/recipe/1｜https://youtu.be/abcdefghijk\n「계란말이」：https://www.10000recipe.com/recipe/2。 （https://youtu.be/zzzzzzzzzzz）、끝",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/2",
+     "youtube_url": "https://www.youtube.com/watch?v=zzzzzzzzzzz"
+    }
+   ]
+  },
+  {
+   "name": "cjk_terminators_each",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "김치찌개 | https://cook0.tistory.com/0｜뒤\n김치찌개 | https://cook1.tistory.com/1）뒤\n김치찌개 | https://cook2.tistory.com/2」뒤\n김치찌개 | https://cook3.tistory.com/3』뒤\n김치찌개 | https://cook4.tistory.com/4，뒤\n김치찌개 | https://cook5.tistory.com/5。뒤\n김치찌개 | https://cook6.tistory.com/6、뒤\n김치찌개 | https://cook7.tistory.com/7〉뒤\n김치찌개 | https://cook8.tistory.com/8》뒤\n김치찌개 | https://cook9.tistory.com/9】뒤",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://cook0.tistory.com/0",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "exact_hosts_only",
+   "titles": [
+    "김치찌개",
+    "계란말이",
+    "두부조림",
+    "된장찌개",
+    "제육볶음"
+   ],
+   "text": "김치찌개 | https://link.naver.com/bridge?url=https%3A%2F%2Fevil.example | https://cr.naver.com/r?u=1 | https://search.naver.com/search.naver?query=x | https://evil.naver.com/a\n계란말이 | https://tistory.com/a | https://www.tistory.com/a | https://a.b.tistory.com/1 | https://sub.brunch.co.kr/@a/1 | https://cook.tistory.com/12\n두부조림 | https://www.10000recipe.com:8443/recipe/1 | https://blog.naver.com:80/a/1 | https://www.10000recipe.com:443/recipe/55\n된장찌개 | https://blog.naver.com/go?to=https%3A%2F%2Fevil.example | https://blog.naver.com/go?to=https%253A%252F%252Fevil.example | https://blog.naver.com/a/2?next=//evil.example | https://cook.tistory.com/search/x | https://blog.naver.com/PostList.naver?Q=x | https://www.10000recipe.com/profile/recipe.html | https://www.10000recipe.com/recipe/view.html?seq=1 | https://m.post.naver.com/viewer/postView.naver?volumeNo=1\n제육볶음 | https://blog.naver.com/user/제육볶음-레시피?x=1#a",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://cook.tistory.com/12",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com:443/recipe/55",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://m.post.naver.com/viewer/postView.naver?volumeNo=1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://blog.naver.com/user/제육볶음-레시피?x=1#a",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "alias_and_spacing",
+   "titles": [
+    "계란말이",
+    "돼지고기김치찌개"
+   ],
+   "text": "달걀말이 | https://www.10000recipe.com/recipe/5\n돼지고기 김치 찌개 | https://www.10000recipe.com/recipe/6",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/5",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/6",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "url_before_the_title",
+   "titles": [
+    "김치찌개",
+    "두부조림"
+   ],
+   "text": "https://www.10000recipe.com/recipe/7 — 두부조림\nhttps://www.10000recipe.com/recipe/8 (김치찌개)",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/8",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/7",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "dish_not_in_the_list_is_ignored",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "된장찌개 | https://www.10000recipe.com/recipe/333\n김치찌개 | https://www.10000recipe.com/recipe/111",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/111",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "other_dish_after_a_listed_one_does_not_inherit",
+   "titles": [
+    "계란말이",
+    "김치찌개"
+   ],
+   "text": "계란말이 | https://evil.example.com/x\n된장찌개 | https://www.10000recipe.com/recipe/333\n* 레시피: https://www.10000recipe.com/recipe/334\n**김치찌개**\n설명: 얼큰한 찌개입니다.\n* 레시피: https://www.10000recipe.com/recipe/335\n**김치찌개**\n\n- 만개의레시피 링크: https://www.10000recipe.com/recipe/336",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/336",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "url_without_any_title_before_is_ignored",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "참고: https://www.10000recipe.com/recipe/444\n김치찌개는 다음과 같습니다.\nhttps://www.10000recipe.com/recipe/111",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "first_url_of_each_kind_only",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "김치찌개 | https://www.10000recipe.com/recipe/1 | https://www.10000recipe.com/recipe/2 | https://www.youtube.com/shorts/abcdefghijk | https://www.youtube.com/watch?v=zzzzzzzzzzz",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/1",
+     "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+    }
+   ]
+  },
+  {
+   "name": "unsafe_and_unknown_hosts",
+   "titles": [
+    "김치찌개",
+    "두부조림",
+    "계란말이",
+    "된장찌개",
+    "제육볶음"
+   ],
+   "text": "김치찌개 | https://evil.example.com/x | javascript://www.10000recipe.com/%0aalert(1)\n두부조림 | https://10000recipe.com.evil.io/recipe/1 | https://user@www.10000recipe.com/recipe/1\n계란말이 | https://127.0.0.1/r | https://xn--10000recipe-abc.com/r | https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc\n된장찌개 | https://www.10000recipe.com/recipe/list.html?q=%EB%90%9C%EC%9E%A5 | https://www.youtube.com/results?search_query=x\n제육볶음 | http://www.10000recipe.com/recipe/77",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/77",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "grounding_url_hosts_widen_exactly",
+   "titles": [
+    "김치찌개",
+    "두부조림",
+    "계란말이"
+   ],
+   "text": "김치찌개 | https://evil.foodsite.co.kr/r/0 | https://m.foodsite.co.kr/r/1\n두부조림 | https://other.example.org/r/2 | https://www.foodsite.co.kr:8080/r/3 | https://foodsite.co.kr/go?u=https://evil.example\n계란말이 | https://recipes.example.kr/r/1",
+   "grounding_urls": [
+    "https://www.foodsite.co.kr/a",
+    "https://m.recipes.example.kr/list",
+    "https://vertexaisearch.cloud.google.com/grounding-api-redirect/z"
+   ],
+   "expected": [
+    {
+     "recipe_url": "https://m.foodsite.co.kr/r/1",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://recipes.example.kr/r/1",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "redirect_hosts_in_grounding_are_still_rejected",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "김치찌개 | https://link.naver.com/bridge?url=x | https://vertexaisearch.cloud.google.com/grounding-api-redirect/z",
+   "grounding_urls": [
+    "https://link.naver.com/a",
+    "https://vertexaisearch.cloud.google.com/b"
+   ],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "crlf_and_brackets",
+   "titles": [
+    "김치찌개(2인분)",
+    "계란말이"
+   ],
+   "text": "1. 김치찌개 (2인분) — <https://www.10000recipe.com/recipe/10>\r\n2. 계란말이: \"https://www.10000recipe.com/recipe/11\"\r\n",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/10",
+     "youtube_url": null
+    },
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/11",
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "empty_answer",
+   "titles": [
+    "김치찌개"
+   ],
+   "text": "찾지 못했습니다.",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": null,
+     "youtube_url": null
+    }
+   ]
+  },
+  {
+   "name": "off_catalog_title",
+   "titles": [
+    "우리집 특제 볶음"
+   ],
+   "text": "우리집 특제 볶음 | https://www.10000recipe.com/recipe/12",
+   "grounding_urls": [],
+   "expected": [
+    {
+     "recipe_url": "https://www.10000recipe.com/recipe/12",
+     "youtube_url": null
+    }
+   ]
+  }
+ ],
+ "source_labels": [
+  {
+   "url": "https://www.10000recipe.com/recipe/1",
+   "expected": "만개의레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://m.10000recipe.com/recipe/1",
+   "expected": "만개의레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://10000recipe.com/recipe/1",
+   "expected": "만개의레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://blog.naver.com/a/1",
+   "expected": "웹 레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://10000recipe.com.evil.io/x",
+   "expected": "웹 레시피",
+   "cacheable": false
+  },
+  {
+   "url": "https://www.maangchi.com/recipe/x",
+   "expected": "웹 레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://evil.10000recipe.com/recipe/1",
+   "expected": "웹 레시피",
+   "cacheable": false
+  },
+  {
+   "url": "https://cook.tistory.com/1",
+   "expected": "웹 레시피",
+   "cacheable": true
+  },
+  {
+   "url": "https://a.b.tistory.com/1",
+   "expected": "웹 레시피",
+   "cacheable": false
+  },
+  {
+   "url": "https://www.tistory.com/1",
+   "expected": "웹 레시피",
+   "cacheable": false
+  },
+  {
+   "url": "https://m.foodsite.co.kr/r/1",
+   "expected": "웹 레시피",
+   "cacheable": false
+  },
+  {
+   "url": "https://naver.com/x",
+   "expected": "웹 레시피",
+   "cacheable": false
+  }
+ ],
+ "apply_cases": [
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "recipe_source": "웹 레시피",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "얼큰한 찌개",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": false
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": null,
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": null,
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": true,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": true,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": true,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": null,
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://www.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.10000recipe.com/recipe/5",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://blog.naver.com/a/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": null
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": null,
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "recipe": false,
+    "youtube": true,
+    "needs_link": false,
+    "fallback": true
+   }
+  },
+  {
+   "summary": "냉장고에 있는 재료(김치, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.",
+   "recipe_url": "https://blog.naver.com/own/1",
+   "youtube_video_id": "zzzzzzzzzzz",
+   "hit": {
+    "recipe_url": "https://m.foodsite.co.kr/r/1",
+    "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk"
+   },
+   "expected": {
+    "recipe_url": "https://blog.naver.com/own/1",
+    "recipe_source": "만개의레시피 검색",
+    "youtube_url": null,
+    "recipe": false,
+    "youtube": false,
+    "needs_link": false,
+    "fallback": true
+   }
+  }
+ ],
+ "quota_low": [
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 15,
+   "reserve": 4,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 15,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 15,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 15,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 15,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 16,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 16,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 16,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 16,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 16,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 19,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 19,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 19,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 19,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 19,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 20,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 20,
+   "reserve": 0,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 20,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 20,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 20,
+   "searches_used": 20,
+   "reserve": -3,
+   "expected": true
+  },
+  {
+   "status": "LOW",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "LOW",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": true
+  },
+  {
+   "status": "LOW",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "LOW",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "LOW",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": true
+  },
+  {
+   "status": "EXHAUSTED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "EXHAUSTED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": true
+  },
+  {
+   "status": "EXHAUSTED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "EXHAUSTED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "EXHAUSTED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": true
+  },
+  {
+   "status": "UNCONFIGURED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "UNCONFIGURED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": true
+  },
+  {
+   "status": "UNCONFIGURED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "UNCONFIGURED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "UNCONFIGURED",
+   "search_limit": 20,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 0,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 0,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 0,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 0,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 0,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 1,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 1,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 1,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 1,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 1,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 3,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 3,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 3,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 3,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 3,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 4,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 4,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 4,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 4,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 5,
+   "searches_used": 4,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 1,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 1,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 1,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 1,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 1,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 4,
+   "searches_used": 0,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 4,
+   "searches_used": 0,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 4,
+   "searches_used": 0,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 4,
+   "searches_used": 0,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 4,
+   "searches_used": 0,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 95,
+   "reserve": 4,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 95,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 95,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 95,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 95,
+   "reserve": -3,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 96,
+   "reserve": 4,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 96,
+   "reserve": 0,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 96,
+   "reserve": 1,
+   "expected": false
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 96,
+   "reserve": 10,
+   "expected": true
+  },
+  {
+   "status": "AVAILABLE",
+   "search_limit": 100,
+   "searches_used": 96,
+   "reserve": -3,
+   "expected": false
+  }
+ ],
+ "link_search_reserve_default": 4
+}

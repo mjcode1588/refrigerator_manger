@@ -16,7 +16,6 @@ dependencies = [
     "httpx>=0.27.0",
     "cryptography>=43.0.0",
     "langgraph>=0.4.0",
-    "deepagents>=0.7.0",
     "langchain-openai>=1.7.4",
     "langchain-core>=0.3.60",
 ]
@@ -36,7 +35,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 markers = [
-    "live_ai: Live OpenAI + LangGraph + DeepAgents smoke tests (requires --run-live-ai and OPENAI_API_KEY)",
+    "live_ai: Live OpenAI + LangGraph smoke tests (requires --run-live-ai and OPENAI_API_KEY)",
 ]
 
 [tool.ruff]

@@ -462,6 +462,18 @@ def _search_available(status: AiQuotaBucketStatus) -> bool:
     return status.search_limit > 0 and status.searches_used < status.search_limit
 
 
+def search_quota_low(status: AiQuotaBucketStatus) -> bool:
+    """Phase 268 (Rust `search_quota_low`): 검색 한도가 적은지 — 고른 요리의 링크 찾기처럼 없어도
+    되는 검색은 이때 하지 않는다(남은 검색은 후보 없이 메뉴를 찾아야 하는 요청에 남긴다). Gemini
+    버킷이 `LOW` 이하이거나(토큰·요청 수 기준, `AI_QUOTA_LOW_PERCENT`), 오늘 남은 검색 수가
+    예비분(`AI_LINK_SEARCH_RESERVE`, 기본 4) 이하면 적다고 본다. 후보가 보이는 요청이 대부분이라
+    예비분은 비율이 아니라 횟수로 둔다(기본 한도 20회면 전과 같이 16회를 쓴 뒤에 멈춘다)."""
+    if status.status != "AVAILABLE" or not _search_available(status):
+        return True
+    remaining = status.search_limit - status.searches_used
+    return remaining <= max(0, settings.ai_link_search_reserve)
+
+
 # ---------------------------------------------------------------------------
 # Per-run usage context (routing + reservation + recording)
 # ---------------------------------------------------------------------------
@@ -577,6 +589,16 @@ class AiUsageContext:
 
     def search_available(self) -> bool:
         return _search_available(self.statuses()[BUCKET_GEMINI_FREE])
+
+    def search_state(self) -> str:
+        """Phase 268: 고른 요리의 링크 찾기가 검색해도 되는지 — `ok`·`low`(한도가 적음)·
+        `exhausted`(검색 한도가 끝남)·`off`(Gemini 미설정). `menu_links.QUOTA_*` 와 같은 값."""
+        status = self.statuses()[BUCKET_GEMINI_FREE]
+        if not status.configured:
+            return "off"
+        if not _search_available(status):
+            return "exhausted"
+        return "low" if search_quota_low(status) else "ok"
 
     # --- reservations -----------------------------------------------------
     def reserve(self, bucket: str, *, with_search: bool = False) -> Reservation | None:

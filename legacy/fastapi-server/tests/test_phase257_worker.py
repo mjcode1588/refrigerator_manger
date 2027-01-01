@@ -36,6 +36,7 @@ from app.services import menu_graph as mg
 from app.services.ai_quota import BUCKET_GEMINI_FREE, AiUsageContext, MemoryUsageStore
 from app.services.gemini_client import GeminiResult, to_gemini_schema
 from app.worker import TOKEN_HEADER, WORKER_PATH, create_app
+from tests.graph_helpers import graph_from_supervisor
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 _FIXTURES = _SERVER / "tests" / "fixtures"
@@ -835,7 +836,7 @@ def test_deep_tier_keeps_the_fixed_format_and_ignores_the_field() -> None:
         ]
     )
     sup = _Supervisor(output)
-    final = ma.build_menu_graph(sup, verify_youtube=False).invoke(
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(
         {
             "inventory": _inventory(),
             "request_context": {"servings": 2, "fridge_only": False, "prioritize_expiring": True},

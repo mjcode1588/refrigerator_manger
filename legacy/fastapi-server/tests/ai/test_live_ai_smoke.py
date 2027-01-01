@@ -1,4 +1,4 @@
-"""Tier 4: Live AI smoke & quality evaluation tests (real OpenAI + LangGraph + DeepAgents).
+"""Tier 4: Live AI smoke & quality evaluation tests (real OpenAI + LangGraph).
 
 Skipped by default in CI. Run manually with:
     cd server && uv run --extra dev pytest tests/ai/test_live_ai_smoke.py --run-live-ai -v -s
@@ -22,7 +22,7 @@ _KOREAN_RE = re.compile(r"[가-힣]")
 
 
 @pytest.mark.live_ai
-def test_live_langgraph_deepagents_smoke_and_quality(
+def test_live_langgraph_smoke_and_quality(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if not settings.openai_api_key.strip():

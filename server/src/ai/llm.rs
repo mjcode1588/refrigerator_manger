@@ -922,6 +922,8 @@ fn extract_text(payload: &Value) -> String {
 }
 
 fn extract_grounding(payload: &Value) -> (Vec<String>, Vec<String>) {
+    // Phase 268: 출처 제목(`web.title`)은 읽지 않는다 — 페이지가 정하는 글이라 링크를 받아들이는 호스트를
+    // 정하는 데 쓸 수 없다([`crate::ai::links::trusted_hosts`] 는 출처 주소의 호스트만 본다).
     let mut queries: Vec<String> = Vec::new();
     let mut urls: Vec<String> = Vec::new();
     for cand in payload

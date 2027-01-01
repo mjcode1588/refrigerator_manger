@@ -23,6 +23,7 @@ from app.services.menu_agent import (
     RecipeResearchCache,
     _phase23_prompt_rules,
 )
+from tests.graph_helpers import graph_from_supervisor
 
 # ---------------------------------------------------------------------------
 # 1. recipe research cache / regenerate gate
@@ -77,7 +78,7 @@ def test_regenerate_gate_with_and_without_cached_research() -> None:
 
 
 def test_live_graph_closures_use_the_research_cache() -> None:
-    source = inspect.getsource(menu_agent._run_live_langgraph_deepagent)
+    source = inspect.getsource(menu_agent.run_menu_graph)
     assert "research_cache = RecipeResearchCache()" in source
     # Phase 256: 질의(후보 요리 이름으로 만들 수 있다)를 함께 넘겨, 같은 질의일 때만 다시 쓴다
     assert "research_cache.fetch(lambda: run_recipe_research(query), query)" in source
@@ -274,7 +275,7 @@ def test_urgency_rule_is_on_for_the_graph_prompt_only() -> None:
 
     from tests.test_phase148_worker_route import _state
 
-    graph = menu_agent.build_menu_graph(_Supervisor(), verify_youtube=False)
+    graph = graph_from_supervisor(_Supervisor(), verify_youtube=False)
     with pytest.raises(RuntimeError):
         graph.invoke(_state())
     # Phase 256: 후보가 있으면 후보용, 없으면 후보 없는 임박 규칙 — 둘 중 하나가 꼭 들어간다

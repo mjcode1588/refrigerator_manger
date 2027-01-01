@@ -15,7 +15,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.core.config import settings
 from app.schemas.menu_recommendation import (
@@ -107,52 +106,44 @@ def _payload(**overrides: Any) -> dict[str, Any]:
     return body
 
 
-def _llm_end(llm: Any, total: int = 3500) -> None:
-    """Simulate one SUPERVISOR LLM call through the usage callback attached to ChatOpenAI."""
-    message = AIMessage(
-        content="ok",
-        usage_metadata={"input_tokens": total - 500, "output_tokens": 500, "total_tokens": total},
-    )
-    llm.callbacks[0].on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]))
+USAGE = {"input_tokens": 3000, "output_tokens": 500, "total_tokens": 3500}
+_REAL_DECIDE_ROUTE = menu_graph.decide_route
 
 
-class _Supervisor:
-    def __init__(self, captured: dict[str, Any], action: Any = None) -> None:
-        self.captured = captured
-        self.action = action
+def _pinned_route(tier: str) -> Any:
+    def decide(*_a: Any, **_k: Any) -> menu_graph.Route:
+        return menu_graph.Route(tier, "테스트 고정", allowed=(tier,))
 
-    def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
-        self.captured["prompt"] = payload["messages"][0]["content"]
-        _llm_end(self.captured["llm"])
-        if self.action is not None:
-            self.action(self.captured)
-        return {"structured_response": _agent_output()}
-
-
-def _pinned_deep_route(*_a: Any, **_k: Any) -> menu_graph.Route:
-    return menu_graph.Route(
-        menu_graph.TIER_DEEP, "테스트 고정", allowed=(menu_graph.TIER_DEEP,)
-    )
+    return decide
 
 
 @pytest.fixture()
 def worker_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Phase 268: 가짜 모델은 그래프의 유일한 생성 자리(구조화 호출 `_invoke_structured_model`)에
+    끼운다 — DeepAgents 총괄 에이전트와 `deep` 등급은 지웠다. 경로는 올릴 수 없는 lite 로 고정한다
+    (이 파일은 워커의 요청·응답 규칙을 본다 — 결정 규칙은 tests/test_phase148_worker_route.py).
+    `llm` 키는 파이프라인이 모델 호출까지 갔다는 표시다."""
     monkeypatch.setattr(settings, "app_env", "local")
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", True)
     monkeypatch.setattr(settings, "ai_menu_youtube_verify_enabled", True)
-    captured: dict[str, Any] = {"action": None}
+    captured: dict[str, Any] = {"action": None, "output": None, "calls": []}
 
-    def fake_build(**kwargs: Any) -> Any:
-        captured.update(kwargs)
-        return _Supervisor(captured, captured["action"])
+    def fake_structured(
+        model_name: str, system: str, user: str, *, on_message: Any = None, **limits: Any
+    ) -> MenuRecommendationAgentOutput:
+        captured["calls"].append({"model": model_name, **limits})
+        captured.update(llm=True, model=model_name, system=system, prompt=user, limits=limits)
+        if on_message is not None:
+            on_message(AIMessage(content="{}", usage_metadata=dict(USAGE)))
+        if captured["action"] is not None:
+            captured["action"](captured)
+        return captured["output"] or _agent_output()
 
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
-    # Phase 148: 이 파일은 deep(DeepAgents 감독 에이전트) 등급 경로를 검사한다 — 결정 규칙은
-    # tests/test_phase148_worker_route.py
-    monkeypatch.setattr(menu_graph, "decide_route", _pinned_deep_route)
+    monkeypatch.setattr(menu_agent, "_invoke_structured_model", fake_structured)
+    monkeypatch.setattr(menu_graph, "decide_route", _pinned_route("lite"))
 
     def no_oembed(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("worker must not call YouTube oEmbed")
@@ -272,7 +263,7 @@ def test_success_returns_output_usage_and_synthesis_model(
     # Phase 241: 실행 요약 `trace`(수치만, 선택 항목)가 응답에 더해졌다
     assert set(body) == {"output", "synthesis_model", "usage", "notices", "route", "trace"}
     # Phase 263: `route` 에 가격 조사 상태(`price_lookup`)가 없다
-    assert body["route"] == {"tier": "deep", "reason": "테스트 고정", "decided_by": "rules"}
+    assert body["route"] == {"tier": "lite", "reason": "테스트 고정", "decided_by": "rules"}
     assert body["synthesis_model"] == settings.openai_bulk_model
     assert body["notices"] == []
     output = MenuRecommendationAgentOutput.model_validate(body["output"])
@@ -286,20 +277,21 @@ def test_success_returns_output_usage_and_synthesis_model(
         {
             "provider": BUCKET_OPENAI_BULK,
             "model_name": settings.openai_bulk_model,
-            "task_role": "SUPERVISOR",
+            "task_role": "SYNTHESIS",
             "input_tokens": 3000,
             "output_tokens": 500,
             "total_tokens": 3500,
             "search_calls": 0,
         }
     ]
-    assert worker_env["include_web_search"] is False  # strict
-    # Phase 263: 가격 조사 인자가 없다
-    assert "daiso_client" not in worker_env
-    assert "enable_price_research" not in worker_env
-    assert "price_search_tool" not in worker_env
-    assert worker_env["fridge_only"] is False
+    # Phase 268: 모델 호출은 합성 한 번뿐이다(총괄 에이전트·검색 도구가 없다)
+    assert len(worker_env["calls"]) == 1
+    assert "냉장고 재료 전용 모드" not in worker_env["system"]
     assert "37.55" not in worker_env["prompt"]  # privacy-safe prompt
+    # 검색 글 없이 고른 요청에서 모델이 적은 레시피 주소는 쓰지 않는다(검색 페이지 링크)
+    assert output.menus[0].recipe_url.startswith(
+        "https://www.10000recipe.com/recipe/list.html?q="
+    )
 
 
 @pytest.mark.parametrize("bucket", [BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM])
@@ -322,7 +314,7 @@ def test_forced_bucket_is_used_even_when_worker_view_is_exhausted(
         settings.openai_bulk_model if bucket == BUCKET_OPENAI_BULK
         else settings.openai_premium_model
     )
-    assert worker_env["llm"].model_name == bucket_model
+    assert worker_env["model"] == bucket_model
     body = res.json()
     assert body["synthesis_model"] == bucket_model
     assert [u["provider"] for u in body["usage"]] == [bucket]
@@ -339,7 +331,7 @@ def test_gemini_bucket_cannot_run_supervisor(
     assert "llm" not in worker_env
 
 
-def test_fridge_only_builds_the_fridge_only_supervisor(
+def test_fridge_only_uses_the_fridge_only_system_prompt(
     worker_client: TestClient, worker_env: dict[str, Any]
 ) -> None:
     res = worker_client.post(
@@ -348,8 +340,7 @@ def test_fridge_only_builds_the_fridge_only_supervisor(
         headers=HEADERS,
     )
     assert res.status_code == 200, res.text
-    assert worker_env["fridge_only"] is True
-    assert "enable_price_research" not in worker_env
+    assert "냉장고 재료 전용 모드" in worker_env["system"]
     assert res.json()["output"]["fridge_only"] is True
 
 
@@ -392,10 +383,6 @@ class _FakeGemini:
         return result
 
 
-def _call_recipe_tool(captured: dict[str, Any]) -> None:
-    captured["tool_result"] = captured["recipe_search_tool"].invoke({"query": "김치찌개"})
-
-
 @pytest.mark.parametrize("searches_used", [0, "limit"])
 def test_usage_totals_seed_drives_gemini_search_decision(
     worker_client: TestClient,
@@ -403,10 +390,16 @@ def test_usage_totals_seed_drives_gemini_search_decision(
     monkeypatch: pytest.MonkeyPatch,
     searches_used: Any,
 ) -> None:
+    """Rust 가 보낸 누적 사용량이 검색 여부를 정한다. Phase 268: 검색은 메뉴를 고른 뒤 한 번
+    (`attach_links` 노드) — 검색 한도가 남았으면 standard 등급에서 하고, 다 썼으면 하지 않고
+    기존 안내 문구를 남긴다."""
+    from app.services import menu_links
+
+    menu_links.LINK_CACHE.clear()
+    monkeypatch.setattr(menu_graph, "decide_route", _REAL_DECIDE_ROUTE)
     monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
     monkeypatch.setattr(menu_agent, "GeminiClient", _FakeGemini)
     _FakeGemini.calls = []
-    worker_env["action"] = _call_recipe_tool
     used = settings.gemini_daily_search_limit if searches_used == "limit" else 0
     res = worker_client.post(
         WORKER_PATH,
@@ -421,18 +414,25 @@ def test_usage_totals_seed_drives_gemini_search_decision(
     assert res.status_code == 200, res.text
     body = res.json()
     providers = [(u["provider"], u["task_role"], u["search_calls"]) for u in body["usage"]]
+    assert body["route"]["tier"] == "standard"
     if used == 0:
+        assert body["notices"] == []
         assert len(_FakeGemini.calls) == 1
+        assert _FakeGemini.calls[0].startswith(menu_links.PICKED_LINKS_PROMPT_HEAD)
         assert providers == [
-            (BUCKET_OPENAI_BULK, "SUPERVISOR", 0),
+            (BUCKET_OPENAI_BULK, "SYNTHESIS", 0),
             (BUCKET_GEMINI_FREE, "RECIPE_RESEARCH", 1),
         ]
-        assert body["notices"] == []
+        assert body["trace"]["links"]["searched"] == len(body["output"]["menus"])
     else:
-        # Rust 누적치로 무료 검색 한도 소진 → Gemini 미호출, 안내 문구만 반환
+        # Rust 누적치로 무료 검색 한도 소진 → 규칙 표는 lite(메뉴가 하나뿐이라 한 번 올려 다시
+        # 만든다), Gemini 미호출, 소진 안내
+        assert body["route"]["escalated_from"] == "lite"
         assert _FakeGemini.calls == []
-        assert providers == [(BUCKET_OPENAI_BULK, "SUPERVISOR", 0)]
+        assert providers == [(BUCKET_OPENAI_BULK, "SYNTHESIS", 0)] * 2
         assert body["notices"] == [SEARCH_EXHAUSTED_NOTICE]
+        assert body["trace"]["links"]["searched"] == 0
+        assert body["trace"]["links"]["skipped_quota"] == len(body["output"]["menus"])
     # 시드(합성) 엔트리는 응답 usage 에 포함되지 않는다
     assert all(u["model_name"] != SNAPSHOT_MODEL_NAME for u in body["usage"])
 
@@ -477,18 +477,14 @@ def test_exception_is_classified_and_consumed_usage_returned(
     assert res.status_code == status_code
     error = res.json()["error"]
     assert error["code"] == code
-    assert error["details"]["stage"] == "deep_research"
-    assert error["details"]["usage"] == [
-        {
-            "provider": BUCKET_OPENAI_BULK,
-            "model_name": settings.openai_bulk_model,
-            "task_role": "SUPERVISOR",
-            "input_tokens": 3000,
-            "output_tokens": 500,
-            "total_tokens": 3500,
-            "search_calls": 0,
-        }
-    ]
+    assert error["details"]["stage"] == "synthesis:lite"
+    # 실패한 호출이 쓴 사용량도 돌려준다(모델마다 한 건)
+    assert error["details"]["usage"]
+    assert all(
+        (u["provider"], u["task_role"], u["total_tokens"])
+        == (BUCKET_OPENAI_BULK, "SYNTHESIS", 3500)
+        for u in error["details"]["usage"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -496,66 +492,29 @@ def test_exception_is_classified_and_consumed_usage_returned(
 # ---------------------------------------------------------------------------
 
 
-def _supervisor_usage_entry() -> dict[str, Any]:
-    return {
-        "provider": BUCKET_OPENAI_BULK,
-        "model_name": settings.openai_bulk_model,
-        "task_role": "SUPERVISOR",
-        "input_tokens": 3000,
-        "output_tokens": 500,
-        "total_tokens": 3500,
-        "search_calls": 0,
-    }
-
-
-def test_deadline_stops_search_tool_and_returns_timeout_with_usage(
+def test_no_link_search_after_the_deadline_is_close(
     worker_client: TestClient,
     worker_env: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Phase 268: 마감이 가까우면 고른 뒤 링크 검색을 하지 않는다 — 메뉴는 이미 있으니 그대로
+    돌려준다(검색 페이지 링크)."""
+    from app.services import menu_links
+
+    menu_links.LINK_CACHE.clear()
     monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
     monkeypatch.setattr(menu_agent, "GeminiClient", _FakeGemini)
+    monkeypatch.setattr(menu_graph, "decide_route", _pinned_route("standard"))
     _FakeGemini.calls = []
-
-    def slow_then_search(captured: dict[str, Any]) -> None:
-        time.sleep(1.2)  # 마감(1초)을 넘긴 뒤 검색 도구 호출
-        _call_recipe_tool(captured)
-        captured["after_search"] = True
-
-    worker_env["action"] = slow_then_search
-    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=1), headers=HEADERS)
-    assert res.status_code == 504, res.text
-    error = res.json()["error"]
-    assert error["code"] == "AI_TIMEOUT"
-    assert error["details"]["stage"] == "deep_research"
-    assert error["details"]["usage"] == [_supervisor_usage_entry()]
-    # 마감 뒤에는 검색(Gemini)을 호출하지 않고 파이프라인이 멈춘다
+    res = worker_client.post(
+        WORKER_PATH,
+        json=_payload(deadline_seconds=menu_links.LINK_SEARCH_MIN_SECONDS - 2),
+        headers=HEADERS,
+    )
+    assert res.status_code == 200, res.text
     assert _FakeGemini.calls == []
-    assert "after_search" not in worker_env
-
-
-def test_deadline_stops_next_llm_call_before_network(
-    worker_client: TestClient,
-    worker_env: dict[str, Any],
-) -> None:
-    def slow_then_llm(captured: dict[str, Any]) -> None:
-        llm = captured["llm"]
-        captured["max_retries"] = llm.max_retries
-        captured["timeout"] = llm.request_timeout
-        time.sleep(1.2)
-        # 시작 콜백에서 마감 초과로 멈추므로 실제 OpenAI 요청은 나가지 않는다
-        llm.invoke("다음 단계")
-        captured["after_llm"] = True
-
-    worker_env["action"] = slow_then_llm
-    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=1), headers=HEADERS)
-    assert res.status_code == 504, res.text
-    error = res.json()["error"]
-    assert error["code"] == "AI_TIMEOUT"
-    assert error["details"]["usage"] == [_supervisor_usage_entry()]
-    assert "after_llm" not in worker_env
-    assert worker_env["max_retries"] == 0
-    assert worker_env["timeout"] <= 1
+    menu = res.json()["output"]["menus"][0]
+    assert menu["recipe_url"].startswith("https://www.10000recipe.com/recipe/list.html?q=")
 
 
 def test_deadline_shrinks_llm_timeout_and_disables_retries(
@@ -563,10 +522,10 @@ def test_deadline_shrinks_llm_timeout_and_disables_retries(
 ) -> None:
     res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
     assert res.status_code == 200, res.text
-    llm = worker_env["llm"]
+    limits = worker_env["limits"]
     # Phase 87: SDK 재시도 0회 + 여유 → 호출 하나가 남은 시간을 넘지 않는다
-    assert llm.max_retries == 0
-    assert 0 < llm.request_timeout <= 30 - DEADLINE_CALL_BUFFER_SECONDS
+    assert limits["max_retries"] == 0
+    assert 0 < limits["timeout"] <= 30 - DEADLINE_CALL_BUFFER_SECONDS
 
 
 def test_deadline_call_timeout_leaves_buffer() -> None:
@@ -576,32 +535,16 @@ def test_deadline_call_timeout_leaves_buffer() -> None:
     assert deadline_call_timeout(75.0, 1.0) == MIN_CALL_TIMEOUT_SECONDS
 
 
-def test_callback_shrinks_timeout_with_buffer_before_each_call() -> None:
+def test_call_counter_checks_the_deadline_before_each_call() -> None:
     ctx = AiUsageContext(store=MemoryUsageStore())
     ctx.deadline = time.monotonic() + 10
-    callback = menu_agent.build_usage_callback(
-        ctx, bucket=BUCKET_OPENAI_BULK, model_name="m", task_role="SUPERVISOR"
-    )
-
-    class _Root:
-        def __init__(self) -> None:
-            self.timeouts: list[float] = []
-
-        def with_options(self, *, timeout: float) -> _Root:
-            self.timeouts.append(timeout)
-            return self
-
-    class _Llm:
-        root_client = _Root()
-
-    callback.llm = _Llm()
-    callback.base_timeout = 75.0
-    callback.on_llm_start({}, ["p"])
-    (timeout,) = _Llm.root_client.timeouts
-    assert timeout <= 10 - DEADLINE_CALL_BUFFER_SECONDS
+    counter = menu_agent.RunCallCounter(ctx)
+    counter.count_call()
+    assert counter.call_count == 1
     ctx.deadline = time.monotonic() - 0.01
     with pytest.raises(WorkerDeadlineExceeded):
-        callback.on_llm_start({}, ["p"])
+        counter.count_call()
+    assert counter.call_count == 1
 
 
 def test_without_deadline_uses_default_deadline(
@@ -611,9 +554,9 @@ def test_without_deadline_uses_default_deadline(
     설정값 그대로(남은 시간이 더 길다), 마감이 있는 요청과 같이 SDK 재시도는 0회."""
     res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
     assert res.status_code == 200, res.text
-    llm = worker_env["llm"]
-    assert llm.request_timeout == settings.ai_menu_timeout_seconds
-    assert llm.max_retries == 0
+    limits = worker_env["limits"]
+    assert limits["timeout"] == settings.ai_menu_timeout_seconds
+    assert limits["max_retries"] == 0
 
 
 @pytest.mark.parametrize("value", [0, -1, "x"])
@@ -786,7 +729,6 @@ def test_worker_run_never_looks_up_prices(
     칸은 빈 목록·null."""
     assert not hasattr(menu_agent, "DaisoMcpClient")
     assert not hasattr(menu_agent, "lookup_missing_prices")
-    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
     searches: list[str] = []
 
     def no_search(*_a: Any, **_k: Any) -> Any:
@@ -797,22 +739,11 @@ def test_worker_run_never_looks_up_prices(
 
     output = _agent_output()
     output.menus[0].missing_ingredients = [MissingIngredient(name="두부")]
-
-    def build(**kwargs: Any) -> Any:
-        worker_env.update(kwargs)
-
-        class _Sup:
-            def invoke(self, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-                return {"structured_response": output}
-
-        return _Sup()
-
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", build)
+    worker_env["output"] = output
     res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
     assert res.status_code == 200, res.text
     body = res.json()
     assert searches == []
-    assert "daiso_client" not in worker_env and "enable_price_research" not in worker_env
     assert "price_lookup" not in body["route"]
     assert "price_lookup" not in (body.get("trace") or {})
     menu = body["output"]["menus"][0]
@@ -1008,18 +939,13 @@ class _TrickleStream(httpx.SyncByteStream):
             yield b" " * self.size
 
 
-def test_callback_stops_after_max_llm_calls_per_run() -> None:
+def test_call_counter_stops_after_max_llm_calls_per_run() -> None:
     assert menu_agent.MAX_LLM_CALLS_PER_RUN == 20
-    callback = menu_agent.build_usage_callback(
-        AiUsageContext(store=MemoryUsageStore()),
-        bucket=BUCKET_OPENAI_BULK,
-        model_name="m",
-        task_role="SUPERVISOR",
-    )
+    counter = menu_agent.RunCallCounter(AiUsageContext(store=MemoryUsageStore()))
     for _ in range(menu_agent.MAX_LLM_CALLS_PER_RUN):
-        callback.on_llm_start({}, ["p"])
+        counter.count_call()
     with pytest.raises(menu_agent.LlmCallLimitExceeded) as info:
-        callback.on_chat_model_start({}, [[]])
+        counter.count_call()
     classified = menu_agent._classify_ai_exception(info.value, stage="deep_research", elapsed_ms=1)
     assert classified.code == "AI_RECURSION_LIMIT"
 
@@ -1029,22 +955,16 @@ def test_llm_call_cap_returns_recursion_limit_with_actual_model(
     worker_env: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # 상한 0 → 다음 LLM 호출은 시작 콜백에서 멈추고 실제 OpenAI 요청은 나가지 않는다
+    # 상한 0 → 첫 모델 호출 전에 멈추고 실제 OpenAI 요청은 나가지 않는다
     monkeypatch.setattr(menu_agent, "MAX_LLM_CALLS_PER_RUN", 0)
-
-    def call_llm(captured: dict[str, Any]) -> None:
-        captured["llm"].invoke("다음 단계")
-        captured["after_llm"] = True
-
-    worker_env["action"] = call_llm
     res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
     assert res.status_code == 502, res.text
     error = res.json()["error"]
     assert error["code"] == "AI_RECURSION_LIMIT"
     # 진단 모델 이름은 이 실행이 실제로 쓴 버킷(openai_bulk)의 모델
     assert error["details"]["model"] == settings.openai_bulk_model
-    assert error["details"]["usage"] == [_supervisor_usage_entry()]
-    assert "after_llm" not in worker_env
+    assert error["details"]["usage"] == []
+    assert "llm" not in worker_env
 
 
 def test_default_deadline_applies_when_request_has_none(worker_env: dict[str, Any]) -> None:

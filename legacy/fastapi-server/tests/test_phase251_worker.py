@@ -32,6 +32,7 @@ from app.services import ingredient_match as im
 from app.services import menu_agent
 from app.services import menu_graph as mg
 from app.worker import TOKEN_HEADER, WORKER_PATH, create_app
+from tests.graph_helpers import graph_from_supervisor, install_fake_model
 
 _SERVER = Path(__file__).resolve().parents[3] / "server"
 _FIXTURES = _SERVER / "tests" / "fixtures"
@@ -519,7 +520,7 @@ def test_graph_puts_the_fallback_notice_before_earlier_notices() -> None:
     state = _graph_input("complaint")
     state["notices"] = ["먼저 쌓인 안내."]
     sup = _ScriptedSupervisor([_invented()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(state)
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(state)
     assert final["notices"][0] == mg.CATALOG_FALLBACK_NOTICE
     assert "먼저 쌓인 안내." in final["notices"][1:]
 
@@ -529,14 +530,14 @@ def test_graph_fallback_respects_avoided_optional_and_disliked() -> None:
     state = _graph_input("gimbap")
     state["avoid_ingredients"] = ["계란"]
     sup = _ScriptedSupervisor([_invented()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(state)
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(state)
     titles = _titles(final["agent_output"].menus)
     assert titles and "김밥" not in titles and final["catalog_fallback"] == len(titles)
     # `별로예요`를 준 메뉴뿐이면 대신 만들지 않고 Phase 249 대로 끝낸다
     state = _graph_input("spaghetti_only", fridge_only=True)
     state["disliked_menus"] = ["알리오올리오"]
     sup = _ScriptedSupervisor([_invented()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(state)
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(state)
     assert "알리오올리오" not in _titles(final["agent_output"].menus)
     assert not final.get("catalog_fallback")
     assert mg.CATALOG_FALLBACK_NOTICE not in final["notices"]
@@ -593,7 +594,7 @@ def _run(
     outputs: list[MenuRecommendationAgentOutput | Exception], key: str, **context: Any
 ) -> tuple[dict[str, Any], _ScriptedSupervisor]:
     sup = _ScriptedSupervisor(outputs)
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(
         _graph_input(key, **context)
     )
     return final, sup
@@ -759,7 +760,7 @@ def test_graph_respects_cook_time_and_avoid_in_the_fallback() -> None:
     state = _graph_input("complaint", max_cook_minutes=15)
     state["avoid_ingredients"] = ["돼지고기", "매운것"]
     sup = _ScriptedSupervisor([_invented()])
-    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(state)
+    final = graph_from_supervisor(sup, verify_youtube=False).invoke(state)
     menus = final["agent_output"].menus
     assert menus and final["catalog_fallback"] == len(menus)
     by_title = {d.title: d for d in dc.catalog().dishes}
@@ -781,7 +782,7 @@ def test_graph_falls_back_when_the_regenerate_call_fails() -> None:
 
     # 다시 만들 수 없을 때(시간·호출 상한)도 같다 — LLM 호출은 늘지 않는다
     sup2 = _ScriptedSupervisor([_invented()])
-    final2 = menu_agent.build_menu_graph(
+    final2 = graph_from_supervisor(
         sup2, verify_youtube=False, can_regenerate=lambda: False
     ).invoke(_graph_input("complaint"))
     assert len(sup2.prompts) == 1
@@ -835,14 +836,8 @@ def test_worker_response_carries_the_catalog_menus_notice_and_trace_marker(
         captured.update(kwargs)
         return _WorkerSupervisor(captured)
 
-    monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
-    monkeypatch.setattr(
-        mg,
-        "decide_route",
-        lambda *_a, **_k: mg.Route(
-            mg.TIER_DEEP, "테스트 고정", allowed=(mg.TIER_DEEP,)
-        ),
-    )
+    # Phase 268: 가짜 모델은 구조화 호출 자리에(총괄 에이전트·deep 등급은 지웠다)
+    install_fake_model(monkeypatch, fake_build)
     body = {
         "inventory": [
             {

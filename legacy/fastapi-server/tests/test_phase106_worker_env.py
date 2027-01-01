@@ -100,13 +100,21 @@ def test_ai_worker_environment_matches_settings_read_by_worker() -> None:
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
         "AI_MENU_TIMEOUT_SECONDS",
-        "AI_MENU_RECURSION_LIMIT",
         "PY_AI_WORKER_TOKEN",
         "PY_AI_WORKER_MAX_CONCURRENCY",
         "PY_AI_WORKER_MAX_BODY_BYTES",
         "APP_ENV",
     ):
         assert key in env
+
+
+def test_ai_worker_no_longer_receives_removed_pipeline_settings() -> None:
+    """Phase 268: 워커는 그래프 하나만 돌린다 — 경로 선택(`AI_MENU_PIPELINE`)과 DeepAgents 총괄
+    에이전트의 되풀이 상한(`AI_MENU_RECURSION_LIMIT`)을 읽지 않으므로 넘기지 않는다. 결정 방식
+    (`AI_DECISION_MODE`)은 받되 무시한다(rules 가 아니면 시작할 때 알린다)."""
+    env = _worker_environment()
+    assert "AI_MENU_PIPELINE" not in env and "AI_MENU_RECURSION_LIMIT" not in env
+    assert "AI_DECISION_MODE" in env
 
 
 def test_ai_worker_defaults_equal_settings_defaults() -> None:

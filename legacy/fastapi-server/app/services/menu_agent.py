@@ -1,19 +1,23 @@
-"""AI Today's Menu Recommendation Pipeline (LangGraph + DeepAgents Hybrid).
+"""AI Today's Menu Recommendation Pipeline (LangGraph).
 
 Architecture (Option A - 1GB RAM optimized):
-- Outer LangGraph StateGraph (Phase 146, `app/services/menu_graph.py`) runs the algorithm as
-  nodes: prioritize_inventory -> build_context -> generate (DeepAgents Supervisor +
-  recipe_researcher) ->
-  verify_and_match (shared matcher, `ingredient_rules.json`) -> policy_filter (avoid
-  ingredients, fridge-only) -> [fewer than 2 usable menus: one regenerate with feedback] ->
-  rerank -> explain. Each node is a pure function testable without LangGraph or an LLM.
-- Phase 148: a `route_decision` node picks the execution tier (`lite` = one SYNTHESIS call,
-  `standard` = Gemini recipe research + SYNTHESIS, `deep` = DeepAgents supervisor),
-  and the single regenerate runs one tier higher.
+- One LangGraph StateGraph (Phase 146, `app/services/menu_graph.py`) runs the algorithm as
+  nodes: prioritize_inventory -> build_context -> candidate_dishes -> route_decision ->
+  generate (one structured SYNTHESIS call) -> verify_and_match (shared matcher,
+  `ingredient_rules.json`) -> policy_filter (avoid ingredients, fridge-only, unreal dishes) ->
+  [fewer than 2 usable menus: one regenerate with feedback] -> rerank (catalog fill) ->
+  explain -> attach_links. Each node is a pure function testable without LangGraph or an LLM.
+- Phase 148: the `route_decision` node picks the execution tier by a rule table — `lite` (no
+  web search) or `standard` (one Gemini grounded search), and the single regenerate runs one
+  tier higher.
+- Phase 268: 검색은 메뉴를 고른 **뒤** 마지막 메뉴 제목으로 한다(`attach_links` 노드,
+  `menu_links.py`) — 후보 없이 만드는 요청만 전처럼 고르기 전에 재료 이름으로 검색한다.
+  DeepAgents 총괄 에이전트(`deep` 등급)·결정 모델·후보 없이 한 번에 만들던 옛 빠른 추천은 지웠다.
+  살아 있는 추천은 모두 이 그래프(`run_menu_graph`)를 거친다.
 - Phase 263: 가격 정보를 없앴다 — 가격 조사(`price_researcher` 서브에이전트, daiso-mcp 편의점 상품
   조회, Gemini 가격 검색, `price_lookup` 노드)와 가격 후보·예상 비용 계산을 모두 지웠다. 부족 재료는
   이름·필요량·분류만 남는다.
-- Heavy AI libraries (langgraph, deepagents, langchain_openai) are LAZILY imported
+- Heavy AI libraries (langgraph, langchain_openai) are LAZILY imported
   only when live execution is requested, keeping idle RAM low on OCI E2.1.Micro.
 """
 
@@ -56,16 +60,12 @@ from app.services.ai_quota import (
     DEADLINE_CALL_BUFFER_SECONDS,
     MIN_CALL_TIMEOUT_SECONDS,
     SEARCH_EXHAUSTED_NOTICE,
-    TASK_DECISION,
     TASK_RECIPE_RESEARCH,
     TASK_REPAIR,
-    TASK_SUPERVISOR,
     TASK_SYNTHESIS,
     AiUsageContext,
-    Reservation,
     WorkerDeadlineExceeded,
     bucket_configs,
-    deadline_call_timeout,
     effective_openai_fallback_models,
 )
 from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult, to_gemini_schema
@@ -1091,7 +1091,7 @@ INVENTORY_HEAD_PLAIN = "현재 냉장고 보유 식재료"
 INVENTORY_HEAD_SELECTED = "★ 사용자가 고른 재료(selected_inventory): "
 INVENTORY_HEAD_OTHER = "그 외 보유 식재료(other_inventory, "
 # Phase 256: 검색 질의에 넣는 후보 요리 수, 후보 이름으로 질의를 만드는 최소 후보 수
-RESEARCH_CANDIDATE_TITLES = 5
+# Phase 268: 후보 앞쪽 5개 이름으로 질의를 만들던 상수(`RESEARCH_CANDIDATE_TITLES`)는 없앴다
 RESEARCH_CANDIDATE_MIN = 3
 
 
@@ -1181,21 +1181,6 @@ def inventory_prompt_block(
         )
     plain_head = f"{INVENTORY_HEAD_PLAIN}({legend})" if legend else INVENTORY_HEAD_PLAIN
     return f"{plain_head}: {other}{names_line}"
-
-
-def _inventory_prompt_block(
-    selected_inventory: list[dict[str, Any]],
-    other_inventory: list[dict[str, Any]],
-) -> str:
-    """옛 빠른 추천(`_run_fast_structured_pipeline`)의 재고 구역 — 재료 줄에 urgent·opened·as_is
-    표시가 없어 설명도 없다. Phase 256: 고른 재료 머리말은 그래프 프롬프트와 같은 짧은 글."""
-    other = json.dumps(other_inventory, ensure_ascii=False)
-    if selected_inventory:
-        return (
-            f"{INVENTORY_HEAD_SELECTED}{json.dumps(selected_inventory, ensure_ascii=False)}\n"
-            f"{INVENTORY_HEAD_OTHER}유통기한 임박순): {other}"
-        )
-    return f"{INVENTORY_HEAD_PLAIN}(유통기한 임박순): {other}"
 
 
 def _phase23_prompt_rules(
@@ -1319,160 +1304,36 @@ def compose_user_prompt(
 # `lookup_convenience_store_prices`)와 `price_researcher` 서브에이전트를 지웠다.
 
 
-def build_menu_supervisor(
-    *,
-    llm: Any,
-    include_web_search: bool = True,
-    recipe_search_tool: Any | None = None,
-    fridge_only: bool = False,
-) -> Any:
-    """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation.
-
-    Phase 263: 가격 정보를 없앴다 — 서브에이전트는 `recipe_researcher` 하나뿐이다(가격 조사
-    서브에이전트·daiso-mcp 도구·가격 검색 도구와 그 인자 `daiso_client`·`enable_price_research`·
-    `price_search_tool` 이 없다). `fridge_only` 는 시스템 프롬프트만 바꾼다.
-
-    Phase 24: under the strict free-tier guard OpenAI `web_search` is disabled
-    (`include_web_search=False`) and web research goes through the Gemini Google Search
-    grounding tool (`recipe_search_tool`) instead.
-    """
-    from deepagents import create_deep_agent
-    from deepagents.backends import StateBackend
-
-    recipe_tools: list[Any] = [{"type": "web_search"}] if include_web_search else []
-    if recipe_search_tool is not None:
-        recipe_tools.append(recipe_search_tool)
-
-    recipe_subagent: dict[str, Any] = {
-        "name": "recipe_researcher",
-        "description": (
-            # Phase 256: 메뉴를 고르는 일은 총괄 에이전트가 한다 — 이 서브에이전트는 링크만 찾는다
-            "주어진 요리 이름의 레시피 링크 조사: 실제 접속 가능한 한국어 레시피 URL과 유튜브 "
-            "레시피 영상을 찾습니다(메뉴를 새로 고르지 않습니다)."
-        ),
-        "system_prompt": (
-            "당신은 한국 가정식 레시피 리서처입니다. "
-            "반드시 web_search(또는 google_recipe_search)를 사용해 실제 존재하는 "
-            "만개의레시피, 유튜브, 블로그 등의 "
-            "한국어 레시피 URL을 찾아 포함하세요. 가능하면 실제 존재하는 한국어 유튜브 레시피 "
-            "영상(youtube_url, youtube_title)도 함께 조사하세요. "
-            "추측성 URL·영상 ID를 만들지 마세요."
-            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
-            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-            f"\n{DATA_ONLY_GUARD}"  # Phase 228
-        ),
-        "tools": recipe_tools,
-    }
-
-    if fridge_only:
-        system_prompt = (
-            "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
-            "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
-            "반드시 아래 절차를 따르세요:\n"
-            # Phase 256: 기본 양념은 규칙 줄과 같은 16개, 메뉴는 총괄이 고른다
-            "1. 제공된 냉장고 재고와 기본 양념"
-            f"({_pantry_staples_text()})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
-            "2~3개를 고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 "
-            "이름을 recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 "
-            "확보하세요.\n"
-            # Phase 263: 끝의 `가격 비교는 수행하지 마세요.` 를 뺐다
-            "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
-            "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
-            "나열하세요.\n"
-            "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
-            "(MenuRecommendationAgentOutput)로 반환하세요."
-            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
-            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-            f"\n{DATA_ONLY_GUARD}"  # Phase 228
-        )
-    else:
-        system_prompt = (
-            "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
-            "반드시 아래 절차를 따르세요:\n"
-            # Phase 256: 메뉴는 총괄이 고르고(후보가 있으면 후보에서), 서브에이전트는 링크만
-            "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개를 "
-            "고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 이름을 "
-            "recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 확보하세요.\n"
-            # Phase 263: 가격 조사 줄(3번)을 뺐다 — 부족 재료는 이름·필요량·분류만 적는다
-            "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
-            "포함)'와 '부족한 재료(missing_ingredients, 이름·필요량·분류)'로 정확히 "
-            "분류하세요.\n"
-            "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
-            "(MenuRecommendationAgentOutput)로 반환하세요."
-            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
-            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-            f"\n{DATA_ONLY_GUARD}"  # Phase 228
-        )
-    return create_deep_agent(
-        model=llm,
-        backend=StateBackend(),
-        tools=list(recipe_tools),
-        subagents=[recipe_subagent],
-        response_format=MenuRecommendationAgentOutput,
-        system_prompt=system_prompt,
-    )
-
-
-def parse_supervisor_result(result: dict[str, Any]) -> MenuRecommendationAgentOutput:
-    """Parse structured_response or fallback JSON from final supervisor message."""
-    structured = result.get("structured_response")
-    if isinstance(structured, MenuRecommendationAgentOutput):
-        return structured
-    if isinstance(structured, dict):
-        return MenuRecommendationAgentOutput.model_validate(structured)
-
-    messages = result.get("messages") or []
-    if not messages:
-        raise ValueError("Supervisor returned neither structured_response nor messages.")
-    last_msg = messages[-1]
-    last_content = (
-        last_msg.get("content") if isinstance(last_msg, dict) else getattr(last_msg, "content", "")
-    )
-    if isinstance(last_content, list):
-        text_parts = [
-            part.get("text", "") for part in last_content if isinstance(part, dict)
-        ]
-        raw_text = "\n".join(text_parts)
-    else:
-        raw_text = str(last_content)
-    return MenuRecommendationAgentOutput.model_validate_json(raw_text)
-
-
 def build_menu_graph(
-    supervisor: Any,
     *,
-    recursion_limit: int | None = None,
+    generate_for_tier: Callable[..., MenuRecommendationAgentOutput],
     verify_youtube: bool = True,
     can_regenerate: Callable[[], bool] | None = None,
     decide: Callable[[Any], dict[str, Any]] | None = None,
-    generate_for_tier: Callable[..., MenuRecommendationAgentOutput] | None = None,
     can_escalate: Callable[[str], bool] | None = None,
+    attach_links: Callable[..., Any] | None = None,
 ) -> Any:
-    """Compile the Phase 146/148 LangGraph StateGraph around a supervisor runnable.
+    """Compile the LangGraph StateGraph (`menu_graph.compile_menu_graph`) with this module's
+    settings: pantry staples text, inventory cap, the YouTube check and the regenerate-error rule.
 
-    Phase 148 callables (`decide`, `generate_for_tier`, `can_escalate`) are
-    passed through to `menu_graph.compile_menu_graph`; without them the graph is Phase 146.
+    Nodes: prioritize_inventory -> build_context -> candidate_dishes -> route_decision ->
+    generate -> verify_and_match -> policy_filter -> (regenerate once | rerank) -> explain ->
+    attach_links (`app/services/menu_graph.py`).
 
-    Nodes: prioritize_inventory -> build_context -> generate -> verify_and_match ->
-    policy_filter -> (regenerate once | rerank) -> explain (`app/services/menu_graph.py`).
-    `verify_youtube=False` skips the YouTube oEmbed network check (the Phase 26 AI worker leaves
-    it to the Rust server, which re-verifies the output). `can_regenerate()` reports whether the
-    deadline and the LLM-call cap leave room for the single regenerate pass.
+    - `generate_for_tier(tier, build_prompt)` runs one SYNTHESIS for `lite` / `standard`.
+      Phase 268: 유일한 생성 자리다(DeepAgents 총괄 에이전트를 부르던 자리는 지웠다).
+    - `verify_youtube=False` skips the YouTube oEmbed network check (the Phase 26 AI worker
+      leaves it to the Rust server, which re-verifies the output).
+    - `can_regenerate()` reports whether the deadline and the LLM-call cap leave room for the
+      single regenerate pass; `decide(state)` returns the route; `can_escalate(tier)` reports
+      whether the deadline allows a retry one tier higher.
+    - Phase 268: `attach_links(menus, allow_search)` — 마지막 메뉴의 레시피 링크를 찾는 콜러블
+      (`attach_links` 노드). 없으면 그 노드는 아무것도 하지 않는다.
     """
     from app.services import menu_graph
     from app.services.ingredient_match import rules as ingredient_rules
 
-    effective_recursion_limit = (
-        recursion_limit if recursion_limit is not None else settings.ai_menu_recursion_limit
-    )
     staples_text = ", ".join(ingredient_rules().pantry_staples)
-
-    def invoke_supervisor(prompt: str) -> MenuRecommendationAgentOutput:
-        result = supervisor.invoke(
-            {"messages": [{"role": "user", "content": prompt}]},
-            config={"recursion_limit": effective_recursion_limit},
-        )
-        return parse_supervisor_result(result)
 
     def youtube(menus: list[RecommendedMenu]) -> list[RecommendedMenu]:
         return _apply_youtube_verification(
@@ -1482,15 +1343,15 @@ def build_menu_graph(
         )
 
     return menu_graph.compile_menu_graph(
-        invoke_supervisor=invoke_supervisor,
+        generate_for_tier=generate_for_tier,
         # Phase 256: 규칙은 그래프 상태로 만든다(`menu_graph.state_prompt_rules`)
         staples_text=staples_text,
         max_inventory_items=settings.ai_menu_max_inventory_items,
         can_regenerate=can_regenerate,
         verify_youtube=youtube,
         decide=decide,
-        generate_for_tier=generate_for_tier,
         can_escalate=can_escalate,
+        attach_links=attach_links,
         # Phase 193: 키·권한 오류는 그대로 실패시키고,
         # 그 밖의 다시 만들기 실패는 앞 차례 메뉴로 끝낸다
         keep_on_regenerate_error=lambda exc: not _is_auth_error(exc),
@@ -1703,78 +1564,6 @@ def _gemini_usage_recorder(ctx: AiUsageContext, task_role: str) -> Callable[[Gem
     return _record
 
 
-def build_usage_callback(
-    ctx: AiUsageContext,
-    *,
-    bucket: str,
-    model_name: str,
-    task_role: str,
-) -> Any:
-    """LangChain callback recording every DeepAgents LLM call (lazy langchain_core import)."""
-    from langchain_core.callbacks import BaseCallbackHandler
-
-    class _UsageCallback(BaseCallbackHandler):
-        # Phase 66: 마감 초과 예외가 LangChain에 삼켜지지 않고 그래프 밖으로 전파되도록 한다.
-        raise_error = True
-
-        def __init__(self) -> None:
-            super().__init__()
-            self.llm: Any | None = None
-            self.base_timeout: float | None = None
-            # Phase 124: 이 실행에서 시작한 LLM 호출 수(콜백은 실행마다 새로 만든다)
-            self.call_count = 0
-
-        def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
-            self._before_call()
-
-        def count_call(self) -> None:
-            """Phase 148: gate a direct (non-LangChain-callback) LLM/search call of the same run
-            — deadline check + the shared `MAX_LLM_CALLS_PER_RUN` cap."""
-            self._before_call()
-
-        def on_llm_start(self, serialized: Any, prompts: Any, **kwargs: Any) -> None:
-            self._before_call()
-
-        def _before_call(self) -> None:
-            """Stop before a new LLM call once the deadline has passed and shrink the HTTP
-            timeout of the next call to the remaining budget (Phase 66), and stop once the run
-            has made `MAX_LLM_CALLS_PER_RUN` calls (Phase 124)."""
-            ctx.check_deadline("llm_call")
-            if self.call_count >= MAX_LLM_CALLS_PER_RUN:
-                raise LlmCallLimitExceeded(MAX_LLM_CALLS_PER_RUN)
-            self.call_count += 1
-            remaining = ctx.remaining_seconds()
-            if remaining is None or self.llm is None or self.base_timeout is None:
-                return
-            # Phase 87: 재시도 0회 + 1.5초 여유 → 호출 하나가 남은 시간을 넘지 않는다
-            timeout = deadline_call_timeout(self.base_timeout, remaining)
-            root_client = getattr(self.llm, "root_client", None)
-            if root_client is None or not hasattr(root_client, "with_options"):
-                return
-            try:
-                self.llm.root_client = root_client.with_options(timeout=timeout)
-            except Exception:  # pragma: no cover - 클라이언트 구조가 바뀐 경우 기존 제한 유지
-                logger.debug("could not shrink SUPERVISOR timeout", exc_info=True)
-
-        def on_llm_end(self, response: Any, **kwargs: Any) -> None:
-            # raise_error=True 는 마감 초과만 전파하려는 것이므로,
-            # 사용량 기록 오류는 예전처럼 삼킨다.
-            try:
-                for generations in getattr(response, "generations", []) or []:
-                    for gen in generations:
-                        record_openai_message_usage(
-                            ctx,
-                            bucket=bucket,
-                            model_name=model_name,
-                            task_role=task_role,
-                            message=getattr(gen, "message", None),
-                        )
-            except Exception:  # pragma: no cover - 기록 실패가 추천 자체를 실패시키지 않도록
-                logger.warning("failed to record SUPERVISOR usage", exc_info=True)
-
-    return _UsageCallback()
-
-
 _AUTH_ERROR_HINTS = ("authentication", "api key", "unauthorized", "permissiondenied")
 
 
@@ -1932,18 +1721,41 @@ GROUNDED_SYSTEM_PROMPT = (
 def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str | None:
     """Run one Google Search grounded Gemini call if routing allows; None = proceed without
     web search (knowledge-based + deterministic search links)."""
+    result = grounded_call(ctx, task_role, prompt)
+    if result is None:
+        return None
+    sources = [u for u in (sanitize_url(u) for u in result.grounding_urls) if u][:10]
+    text = result.text.strip()[:3000]
+    if sources:
+        text += "\n출처 URL: " + ", ".join(sources)
+    return text
+
+
+def grounded_call(ctx: AiUsageContext, task_role: str, prompt: str) -> GeminiResult | None:
+    """Phase 268 (Rust `grounded_call`): `grounded_research` 의 호출 부분 — 검색 결과 전체(답 글·
+    출처)를 돌려준다. 경로·한도 확인, 예약, 사용량 기록은 전과 같다(검색 한도가 끝났으면 안내
+    문구를 남긴다)."""
+    return grounded_call_sent(ctx, task_role, prompt)[0]
+
+
+def grounded_call_sent(
+    ctx: AiUsageContext, task_role: str, prompt: str
+) -> tuple[GeminiResult | None, bool]:
+    """Phase 268 (Rust `grounded_call_sent`): `grounded_call` 과 같고, 검색 호출을 **실제로
+    보냈는지**도 돌려준다 — 경로·한도·예약에서 막혀 보내지 않았으면 거짓이다(고른 뒤 링크 찾기의
+    `searched` 수치는 보낸 호출만 센다)."""
     candidates = ctx.route(task_role)
     if not candidates or candidates[0] != BUCKET_GEMINI_FREE:
         ctx.search_skipped = True
-        return None
+        return None, False
     if not ctx.search_available():
         ctx.search_skipped = True
         ctx.add_notice(SEARCH_EXHAUSTED_NOTICE)
-        return None
+        return None, False
     reservation = ctx.reserve(BUCKET_GEMINI_FREE, with_search=True)
     if reservation is None:
         ctx.search_skipped = True
-        return None
+        return None, False
     # Phase 241: 사용량을 받았는지 본다(받았으면 추정치를 또 기록하지 않는다)
     recorded_before = len(ctx.records)
     try:
@@ -1961,52 +1773,72 @@ def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str |
             ctx.record_estimate(BUCKET_GEMINI_FREE, with_search=True)
         logger.warning("Gemini grounded %s skipped (%s)", task_role, exc)
         ctx.search_skipped = True
-        return None
+        return None, True
     finally:
         ctx.release(reservation)
-    sources = [u for u in (sanitize_url(u) for u in result.grounding_urls) if u][:10]
-    text = result.text.strip()[:3000]
-    if sources:
-        text += "\n출처 URL: " + ", ".join(sources)
-    return text
+    return result, True
 
 
-def build_grounded_search_tool(ctx: AiUsageContext) -> Any:
-    """LangChain tool exposing Gemini grounded recipe search to the DeepAgents subagent.
+def attach_recipe_links(
+    ctx: AiUsageContext,
+    menus: Sequence[RecommendedMenu],
+    *,
+    allow_search: bool,
+    count_call: Callable[[], None] | None = None,
+    cache: Any | None = None,
+) -> tuple[list[RecommendedMenu], dict[str, int], list[int]]:
+    """Phase 268 (Rust `attach_recipe_links`): 마지막 메뉴의 제목으로 레시피 링크를 찾아 붙인다 —
+    그래프 `attach_links` 노드가 부른다. 순서·규칙은 `menu_links.attach_links`.
 
-    Phase 263: 가격 정보를 없앴다 — 가격 검색 도구(`google_price_search`)가 없다."""
-    from langchain_core.tools import tool
+    - `allow_search` 가 거짓이면(고르기 전에 이미 검색한 실행, 마감이 가까워 lite 로 간 실행) 기억해
+      둔 링크만 쓴다.
+    - 검색은 한 번(`RECIPE_RESEARCH` 로 기록). 검색 한도가 끝났으면 기존 안내 문구를 남기고, 남은
+      검색이 예비분 이하면(`ai_quota.search_quota_low`, `AI_LINK_SEARCH_RESERVE`) 안내 없이
+      건너뛴다. 남은 시간이 짧아도 건너뛴다.
+    - 실제 요리 목록으로 대신 만든 메뉴의 출처 표기는 언제나 그대로 둔다(`menu_links.apply_hit`).
+    - (메뉴, 수치, 유튜브 주소를 붙인 메뉴의 위치)를 돌려준다."""
+    from app.services import menu_links
 
-    unavailable = "웹검색을 사용할 수 없습니다. 검색 없이 지식 기반으로 진행하세요."
+    def quota_state() -> str:
+        remaining = ctx.remaining_seconds()
+        if remaining is not None and remaining < menu_links.LINK_SEARCH_MIN_SECONDS:
+            return menu_links.QUOTA_OFF
+        return ctx.search_state()
 
-    @tool
-    def google_recipe_search(query: str) -> str:
-        """Google 검색(Gemini Grounding)으로 실존 한국어 레시피·유튜브 영상 URL을 찾습니다."""
-        ctx.check_deadline("recipe_search")
-        # Phase 238: 도구 결과로 돌아가는 웹검색 글도 참고 자료 표시로 감싼다(지시로 읽히지 않게)
-        text = grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500])
-        return wrap_research(text) if text else unavailable
+    def search(query: str) -> menu_links.LinkSearchResult | None:
+        if count_call is not None:
+            count_call()
+        result, sent = grounded_call_sent(ctx, TASK_RECIPE_RESEARCH, query)
+        if not sent:
+            return None
+        if result is None:
+            return menu_links.LinkSearchResult(text=None)
+        return menu_links.LinkSearchResult(result.text, result.grounding_urls)
 
-    return google_recipe_search
+    out, counts, touched, exhausted = menu_links.attach_links(
+        menus,
+        cache=cache if cache is not None else menu_links.LINK_CACHE,
+        search=search if allow_search else None,
+        quota_state=quota_state,
+    )
+    if exhausted:
+        ctx.search_skipped = True
+        ctx.add_notice(SEARCH_EXHAUSTED_NOTICE)
+    elif counts["skipped_quota"]:
+        ctx.search_skipped = True
+    return out, counts, touched
 
 
-# ---------------------------------------------------------------------------
-# DeepAgents pipeline (SUPERVISOR = openai_bulk)
-# ---------------------------------------------------------------------------
+# Phase 268: DeepAgents 총괄 에이전트와 그 검색 도구(`build_grounded_search_tool`)·LangChain 사용량
+# 콜백(`build_usage_callback`)을 지웠다 — Phase 194 부터 어느 설정으로도 그 경로를 고르지 않았다.
 
 
 # ---------------------------------------------------------------------------
 # Phase 148: execution tiers, optional decision model
 # ---------------------------------------------------------------------------
 
-# 결정 모델(AI_DECISION_MODE=model): 출력 상한·호출 제한 시간
-DECISION_MAX_OUTPUT_TOKENS = 60
-DECISION_TIMEOUT_SECONDS = 8.0
-# 결정 모델 호출 뒤에도 생성에 남겨 둘 시간(초) — 호출 제한 = min(8초, 남은 시간 − 이 값)
-DECISION_TIME_RESERVE_SECONDS = 60.0
-# Gemini 무료 요청이 이보다 적게 남았으면 결정 모델에 Gemini 를 쓰지 않는다(조사 몫 보호)
-DECISION_GEMINI_MIN_REQUESTS = 5
-_DECISION_SYSTEM_PROMPT = "요청을 비용 등급으로 분류합니다. JSON 한 줄만 답하세요."
+# Phase 268: 결정 모델(`AI_DECISION_MODE=model`)과 그 상수·호출(`ask_decision_model`)을 지웠다 —
+# 등급은 규칙 표(`menu_graph.decide_route`)만으로 정한다. 설정 값은 받되 무시한다.
 # Phase 193: recipe_url 상한(500자)과 Rust 검증 상한을 넘기지 않는다
 _MAX_URL_CHARS = 500
 _SEARCH_LINK_NAME_CHARS = 40
@@ -2082,22 +1914,11 @@ class RecipeResearchCache:
         return MIN_REGENERATE_SECONDS
 
 
-def recipe_research_prompt(
-    names: str, fridge_only: bool, candidate_titles: Sequence[str] = ()
-) -> str:
+def recipe_research_prompt(names: str, fridge_only: bool) -> str:
     """Same RECIPE_RESEARCH query as the fast pipeline (Rust `recipe_research_prompt`).
     Phase 249: 실제로 흔히 해 먹는 요리만, 재료를 모두 쓸 필요는 없다고 적는다.
-    Phase 256: 실제 요리 후보가 `RESEARCH_CANDIDATE_MIN`개 이상이면 후보 요리 이름(앞에서
-    `RESEARCH_CANDIDATE_TITLES`개)으로 질의를 만든다 — 검색이 다른 요리를 찾아 와 후보와
-    겨루지 않고 후보 요리의 링크를 채운다. 후보 이름은 목록의 말이다(사용자 글이 아니다)."""
-    if research_uses_candidates(candidate_titles):
-        # 냉장고 재료 전용이어도 꼬리 문장을 붙이지 않는다 — 요리는 이미 골랐고(후보는 냉장고
-        # 재료로 만들 수 있는 것만), 그 문장은 검색이 목록의 요리를 빼게 만들 수 있다.
-        titles = ", ".join(list(candidate_titles)[:RESEARCH_CANDIDATE_TITLES])
-        return (
-            "다음 한국 가정식의 실제 한국어 레시피 URL(만개의레시피 등)과 한국어 유튜브 레시피 "
-            f"영상 URL을 요리마다 하나씩 찾아 주세요: {titles}. 목록에 없는 요리는 추가하지 마세요."
-        )
+    Phase 268: 후보 없이 메뉴를 만드는 요청에서만 쓴다(후보가 보이는 요청은 고른 뒤에 그 제목으로
+    검색한다 — `menu_links.picked_links_prompt`). 후보 이름으로 질의를 만들던 갈래는 없앴다."""
     tail = " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else ""
     return (
         f"냉장고 재료({names})로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 "
@@ -2143,101 +1964,6 @@ def candidates_shown(candidates: Sequence[Mapping[str, Any]]) -> bool:
     from app.services import dish_catalog
 
     return len(dish_catalog.prompt_candidate_titles(candidates)) >= dish_catalog.CATALOG_CHOICE_MIN
-
-
-def _decision_gemini_model() -> str:
-    """Cheapest Gemini model in the chain (`*flash-lite*` if configured)."""
-    for name in [settings.gemini_model, *settings.gemini_fallback_models_list]:
-        if "flash-lite" in name.lower():
-            return name
-    return settings.gemini_model
-
-
-def _openai_decision(ctx: AiUsageContext, prompt: str, timeout: float) -> str:
-    """One tiny openai_bulk call (`DECISION`), usage recorded even when the answer is bad."""
-    from langchain_openai import ChatOpenAI
-
-    model_name = bucket_configs()[BUCKET_OPENAI_BULK].model_name
-    llm = ChatOpenAI(
-        model=model_name,
-        api_key=settings.openai_api_key,
-        timeout=timeout,
-        max_retries=0,
-        max_tokens=DECISION_MAX_OUTPUT_TOKENS,
-    )
-    message = llm.invoke(
-        [
-            {"role": "system", "content": _DECISION_SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ]
-    )
-    record_openai_message_usage(
-        ctx,
-        bucket=BUCKET_OPENAI_BULK,
-        model_name=model_name,
-        task_role=TASK_DECISION,
-        message=message,
-    )
-    return _message_text(message)
-
-
-def ask_decision_model(
-    ctx: AiUsageContext,
-    features: Any,
-    allowed: tuple[str, ...],
-    count_call: Callable[[], None],
-) -> str | None:
-    """Phase 148 decision model: cheapest routed bucket (`gemini_free` flash-lite, else
-    `openai_bulk`), summary features only, output ≤ 60 tokens, timeout ≤ min(8s, remaining −
-    60s). Counts against the run's LLM-call cap; the strict guard applies through routing and
-    reservation. Returns the tier or None (caller falls back to the rule route)."""
-    from app.services import menu_graph
-
-    remaining = ctx.remaining_seconds()
-    timeout = (
-        DECISION_TIMEOUT_SECONDS
-        if remaining is None
-        else min(DECISION_TIMEOUT_SECONDS, remaining - DECISION_TIME_RESERVE_SECONDS)
-    )
-    if timeout < 1.0:
-        return None
-    prompt = menu_graph.decision_prompt(features, allowed)
-    for bucket in ctx.route(TASK_DECISION):
-        if bucket == BUCKET_GEMINI_FREE and (
-            features.gemini_requests_remaining < DECISION_GEMINI_MIN_REQUESTS
-        ):
-            continue
-        if bucket not in (BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK):
-            continue
-        reservation = ctx.reserve(bucket)
-        if reservation is None:
-            continue
-        try:
-            count_call()
-            if bucket == BUCKET_GEMINI_FREE:
-                result = GeminiClient(
-                    model=_decision_gemini_model(),
-                    fallback_models=[],
-                    timeout_seconds=timeout,
-                    max_output_tokens=DECISION_MAX_OUTPUT_TOKENS,
-                ).generate(
-                    prompt,
-                    system_instruction=_DECISION_SYSTEM_PROMPT,
-                    response_schema={
-                        "type": "OBJECT",
-                        "properties": {"tier": {"type": "STRING", "enum": list(allowed)}},
-                        "required": ["tier"],
-                    },
-                    on_usage=_gemini_usage_recorder(ctx, TASK_DECISION),
-                    deadline=ctx,
-                )
-                text = result.text
-            else:
-                text = _openai_decision(ctx, prompt, timeout)
-        finally:
-            ctx.release(reservation)
-        return menu_graph.parse_decision_answer(text, allowed)
-    return None
 
 
 # Phase 263: 가격 정보를 없앴다 — 가격 글 읽기(`_pick_price_text`·`_price_value`), daiso-mcp
@@ -2314,24 +2040,22 @@ def _synthesize_on_bucket(
         return repaired
 
 
-class _LazySupervisor:
-    """Builds the DeepAgents supervisor (ChatOpenAI + subagents) only when the `deep` tier (or
-    the Phase 146 path) first needs it."""
+class RunCallCounter:
+    """Phase 124·148: 한 실행의 LLM·검색 호출 수를 세고 상한(`MAX_LLM_CALLS_PER_RUN`)과 마감을
+    호출 전에 확인한다. Phase 268: 총괄 에이전트(LangChain 콜백)가 없어져 세는 일만 남았다."""
 
-    def __init__(self, build: Callable[[], Any], stage_holder: dict[str, str] | None) -> None:
-        self._build = build
-        self._supervisor: Any | None = None
-        self._stage_holder = stage_holder
+    def __init__(self, ctx: AiUsageContext) -> None:
+        self._ctx = ctx
+        self.call_count = 0
 
-    def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
-        if self._stage_holder is not None:
-            self._stage_holder["stage"] = "deep_research"
-        if self._supervisor is None:
-            self._supervisor = self._build()
-        return self._supervisor.invoke(payload, config=config)
+    def count_call(self) -> None:
+        self._ctx.check_deadline("llm_call")
+        if self.call_count >= MAX_LLM_CALLS_PER_RUN:
+            raise LlmCallLimitExceeded(MAX_LLM_CALLS_PER_RUN)
+        self.call_count += 1
 
 
-def _run_live_langgraph_deepagent(
+def run_menu_graph(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
     stage_holder: dict[str, str] | None = None,
@@ -2340,8 +2064,20 @@ def _run_live_langgraph_deepagent(
     forced_bucket: str | None = None,
     verify_youtube: bool = True,
     history: dict[str, Any] | None = None,
+    rust_finishes: bool = False,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> MenuRecommendationAgentOutput:
-    """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports.
+    """LangGraph 메뉴 추천 그래프를 실행한다(`menu_graph.compile_menu_graph`) — 살아 있는 추천의
+    유일한 생성 경로다: 실제 요리 후보 → 생성 → 검증 → 정책 → (다시 생성) → 정렬·채우기 → 이유 줄
+    → 링크 찾기.
+
+    Phase 268: 옛 두 경로를 하나로 합쳤다.
+    - DeepAgents 총괄 에이전트(`deep` 등급)는 지웠다 — Phase 194 부터 어느 설정으로도 고르지 않았다.
+    - 후보 없이 한 번에 만들던 옛 빠른 추천(`_run_fast_structured_pipeline`)도 지웠다. 이 그래프를
+      거치지 않는 생성 경로는 없다(후보·검증·정책·채우기가 언제나 적용된다).
+    - `rust_finishes`: 워커로 실행해 Rust 서버가 결과를 다시 검증·정리하는지(그때는 유튜브 검색
+      보충을 여기서 하지 않는다). 실제 요리 목록으로 대신 만든 메뉴의 출처 표기는 어느 쪽이든
+      그대로 둔다(`menu_links.apply_hit` — 앱과 Rust 가 그 표기로 대신 만든 메뉴를 알아본다).
 
     Phase 146: `history` carries `recent_menus`, `recently_cooked` and `avoid_ingredients`
     (Rust worker request) for the graph's build_context / policy_filter / rerank nodes.
@@ -2349,28 +2085,27 @@ def _run_live_langgraph_deepagent(
     Phase 164: and `disliked_menus` (prompt rule, repeat rank 3) and `liked_dish_types`
     ({dish type: likes}, added to the tie-breaker × `LIKED_DISH_TYPE_WEIGHT`).
 
-    Phase 148: the graph's `route_decision` node picks `lite` / `standard` / `deep`
-    (`AI_DECISION_MODE`) and the regenerate runs one tier higher. Every LLM/search call of the run
-    (decision, synthesis, research, supervisor) shares the `MAX_LLM_CALLS_PER_RUN` cap and the
-    deadline. The decided route is left in `ctx.route_info` (worker response `route`).
+    Phase 148: the graph's `route_decision` node picks `lite` / `standard` (rule table) and the
+    regenerate runs one tier higher. Every LLM/search call of the run shares the
+    `MAX_LLM_CALLS_PER_RUN` cap and the deadline. The decided route is left in `ctx.route_info`
+    (worker response `route`).
 
-    Phase 26: `forced_bucket` runs the SUPERVISOR on a bucket already routed and reserved by
-    the caller (the Rust server) — no re-routing and no second reservation here. Only the
-    OpenAI buckets can run the SUPERVISOR (LangChain ChatOpenAI).
+    Phase 26: `forced_bucket` runs SYNTHESIS on a bucket already routed and reserved by the
+    caller (the Rust server) — no re-routing and no second reservation here (OpenAI buckets
+    only). Without it (this server's own API) every SYNTHESIS call is routed and reserved here
+    (`synthesize_with_routing`: openai_bulk / openai_premium / gemini_free by preference).
     """
     from app.services import menu_graph
 
     ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
-    if not settings.openai_api_key.strip():
-        raise AppError(
-            "AI_NOT_CONFIGURED",
-            "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
-            503,
-            details={"stage": "config_check", "model": settings.openai_bulk_model},
-        )
-
-    reservation: Reservation | None = None
     if forced_bucket is not None:
+        if not settings.openai_api_key.strip():
+            raise AppError(
+                "AI_NOT_CONFIGURED",
+                "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
+                503,
+                details={"stage": "config_check", "model": settings.openai_bulk_model},
+            )
         if forced_bucket not in (BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM):
             raise AppError(
                 "AI_INVALID_BUCKET",
@@ -2381,222 +2116,204 @@ def _run_live_langgraph_deepagent(
             )
         bucket = forced_bucket
     else:
-        candidates = ctx.route(TASK_SUPERVISOR)
-        for candidate in candidates:
-            reservation = ctx.reserve(candidate)
-            if reservation is not None:
-                break
-        if reservation is None:
-            raise ctx.quota_exhausted_error(TASK_SUPERVISOR)
-        bucket = reservation.bucket
+        _require_llm_configured()
+        # 경로 결정(`route_features`)이 상태를 보는 버킷 — 합성 호출은 호출마다 다시 고른다
+        routed = ctx.route(TASK_SYNTHESIS)
+        if not routed:
+            raise ctx.quota_exhausted_error(TASK_SYNTHESIS)
+        bucket = routed[0]
 
     if stage_holder is not None:
         stage_holder["stage"] = "build_agent"
 
     model_name = bucket_configs()[bucket].model_name
-    try:
-        usage_callback = build_usage_callback(
-            ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
+    calls = RunCallCounter(ctx)
+    count_call = calls.count_call
+    # Phase 223: 이 실행의 레시피 검색 결과(재생성 때 다시 쓴다)
+    research_cache = RecipeResearchCache()
+
+    def can_regenerate() -> bool:
+        # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
+        remaining_now = ctx.remaining_seconds()
+        # Phase 223: 다음 생성이 고르기 전에 검색하는 차례이고 검색 결과가 아직 없으면 검색 시간까지
+        # 본다
+        # Phase 225: 검색이 실제로 돌 때만(설정됨 + 오늘 검색 한도가 남음) 긴 기준을 쓴다.
+        # 한도가 끝나 검색을 건너뛰는 날에 재생성까지 막지 않는다.
+        need = research_cache.regenerate_min_seconds(
+            bucket_configs()[BUCKET_GEMINI_FREE].configured and ctx.search_available()
         )
-        base_timeout = float(settings.ai_menu_timeout_seconds)
+        if remaining_now is not None and remaining_now < need:
+            return False
+        return calls.call_count < MAX_LLM_CALLS_PER_RUN
 
-        def count_call() -> None:
-            usage_callback.count_call()
+    def can_escalate(target: str) -> bool:
+        # Phase 152: 허용 등급·한도·마감 사유는 그래프(escalation_target_for)가 route 상태로
+        # 보고, 여기서는 마감까지 남은 시간과 호출 상한만 본다
+        remaining_now = ctx.remaining_seconds()
+        need = menu_graph.ESCALATE_MIN_SECONDS.get(target, MIN_REGENERATE_SECONDS)
+        if remaining_now is not None and remaining_now < need:
+            return False
+        return calls.call_count < MAX_LLM_CALLS_PER_RUN
 
-        def build_supervisor() -> Any:
-            # Lazy imports to keep OCI 1GB RAM idle footprint minimal
-            from langchain_openai import ChatOpenAI
+    def decide(state: Any) -> dict[str, Any]:
+        features = menu_graph.route_features(
+            state,
+            statuses=ctx.statuses(),
+            exec_bucket=bucket,
+            seconds_left=ctx.remaining_seconds(),
+        )
+        # Phase 268: 규칙 표만 쓴다(결정 모델 `AI_DECISION_MODE=model` 은 지웠다 — 설정은 무시)
+        route = menu_graph.decide_route(features)
+        # 이름 없이 등급·결정 방식만 남긴다(Phase 119 로그 원칙)
+        logger.info(
+            "route_decision: tier=%s decided_by=%s items=%d",
+            route.tier,
+            route.decided_by,
+            features.inventory_count,
+        )
+        return route.as_state()
 
-            llm_limits: dict[str, Any] = {"timeout": base_timeout}
-            if ctx.remaining_seconds() is not None:
-                # Phase 66·87: 남은 시간 안에서만 호출 — SDK 재시도 0회(재시도하면 남은 시간의
-                # 두 배까지 걸림), 호출당 제한 = min(기본, 남은 시간 - 여유)
-                llm_limits = {
-                    "timeout": ctx.call_timeout(base_timeout, "build_agent"),
-                    "max_retries": 0,
-                }
-            llm = ChatOpenAI(
-                model=model_name,
-                api_key=settings.openai_api_key,
-                use_responses_api=True,
-                max_tokens=settings.ai_max_output_tokens_per_call,
-                callbacks=[usage_callback],
-                **llm_limits,
-            )
-            if ctx.remaining_seconds() is not None:
-                usage_callback.llm = llm
-                usage_callback.base_timeout = base_timeout
-            recipe_tool: Any | None = None
+    selected_rows, other_rows = split_inventory_for_prompt(inventory, request.selected_item_ids)
+    # Phase 249: 그대로 먹는 재료는 검색어에 넣지 않는다(사용자가 고른 품목은 넣는다)
+    names = research_names(selected_rows, other_rows)
+
+    def run_recipe_research(query: str) -> str | None:
+        if ctx.search_available():
+            count_call()
+        return grounded_research(ctx, TASK_RECIPE_RESEARCH, query)
+
+    def generate_for_tier(
+        tier: str, build_prompt: Callable[..., str]
+    ) -> MenuRecommendationAgentOutput:
+        research: str | None = None
+        # Phase 268: 후보가 3개 이상이면 메뉴를 고르기 전에는 검색하지 않는다(등급과 상관없이)
+        # — 검색은 마지막 메뉴가 정해진 뒤 그 제목으로 한다(그래프 `attach_links` 노드).
+        # 후보 없이 만드는 요청은 전과 같이 standard 등급에서 재료 이름으로 먼저 검색한다.
+        titles = list(getattr(build_prompt, "candidate_titles", None) or [])
+        pick_first = research_uses_candidates(titles)
+        search_first = tier == menu_graph.TIER_STANDARD and not pick_first
+        # Phase 223: 재생성에 필요한 시간 — 고르기 전에 검색하는 차례만 검색 시간을 더 본다
+        research_cache.last_tier = tier if search_first else menu_graph.TIER_LITE
+        if search_first:
+            if stage_holder is not None:
+                stage_holder["stage"] = "recipe_research"
             if bucket_configs()[BUCKET_GEMINI_FREE].configured:
-                recipe_tool = build_grounded_search_tool(ctx)
-            # Phase 263: 가격 정보를 없앴다 — price_researcher·다이소 도구·가격 검색 도구가 없다
-            return build_menu_supervisor(
-                llm=llm,
-                # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
-                include_web_search=not ctx.strict,
-                recipe_search_tool=recipe_tool,
-                fridge_only=request.fridge_only,
-            )
-
-        # Phase 223: 이 실행의 레시피 검색 결과(재생성 때 다시 쓴다)
-        research_cache = RecipeResearchCache()
-
-        def can_regenerate() -> bool:
-            # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
-            remaining_now = ctx.remaining_seconds()
-            # Phase 223: 다음 생성이 standard이고 검색 결과가 아직 없으면 검색 시간까지 본다
-            # Phase 225: 검색이 실제로 돌 때만(설정됨 + 오늘 검색 한도가 남음) 긴 기준을 쓴다.
-            # 한도가 끝나 검색을 건너뛰는 날에 재생성까지 막지 않는다.
-            need = research_cache.regenerate_min_seconds(
-                bucket_configs()[BUCKET_GEMINI_FREE].configured
-                and ctx.search_available()
-            )
-            if remaining_now is not None and remaining_now < need:
-                return False
-            return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
-
-        def can_escalate(target: str) -> bool:
-            # Phase 152: 허용 등급·한도·마감 사유는 그래프(escalation_target_for)가 route 상태로
-            # 보고, 여기서는 마감까지 남은 시간과 호출 상한만 본다
-            remaining_now = ctx.remaining_seconds()
-            need = menu_graph.ESCALATE_MIN_SECONDS.get(target, MIN_REGENERATE_SECONDS)
-            if remaining_now is not None and remaining_now < need:
-                return False
-            return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
-
-        decision_settings = menu_graph.RouteSettings(
-            decision_mode=(
-                settings.ai_decision_mode.strip().lower()
-                if settings.ai_decision_mode.strip().lower() in menu_graph.DECISION_MODES
-                else menu_graph.DECIDED_BY_RULES
-            )
+                query = recipe_research_prompt(names, request.fridge_only)
+                # 그래프에 알린다 — 이 실행은 고른 뒤에 또 검색하지 않는다
+                build_prompt.research_before_pick = True  # type: ignore[attr-defined]
+                # Phase 223: 재생성 때 같은 질의를 다시 검색하지 않는다
+                research = research_cache.fetch(lambda: run_recipe_research(query), query)
+        # Phase 256: 웹검색 참고 글은 프롬프트 안(재고 뒤·후보 앞)에 시작·끝 표시로 감싸 넣는다.
+        # Phase 257: 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보
+        # 가운데 하나를 고르는 칸)을 넣고, 프롬프트에 그 칸의 규칙 한 줄을 넣는다. 그래프가
+        # `build_prompt.catalog_titles` 로 넘긴다(없으면 고정 형식·전과 같은 프롬프트).
+        # Phase 267: 목록에 붙은 표시(`CatalogTitles.strict`)를 잃지 않게 그대로 쓴다
+        catalog_titles = getattr(build_prompt, "catalog_titles", None) or []
+        # 설정(`AI_CATALOG_CHOICE_ENABLED=false`)으로 끄면 그 칸도 규칙 줄도 없다
+        # (Phase 256 과 같다)
+        if not settings.ai_catalog_choice_enabled:
+            catalog_titles = []
+        # Phase 268: 검색 글은 재료 이름으로 검색한 것뿐이다(후보 이름으로 만든 검색 글은 없다)
+        prompt = build_prompt(
+            research is not None, research, False, catalog_choice=bool(catalog_titles)
         )
-
-        def decide(state: Any) -> dict[str, Any]:
-            features = menu_graph.route_features(
-                state,
-                statuses=ctx.statuses(),
-                exec_bucket=bucket,
-                seconds_left=ctx.remaining_seconds(),
-            )
-            route = menu_graph.decide_route_with_model(
-                features,
-                decision_settings,
-                lambda f, allowed: ask_decision_model(ctx, f, allowed, count_call),
-            )
-            # 이름 없이 등급·결정 방식만 남긴다(Phase 119 로그 원칙)
-            logger.info(
-                "route_decision: tier=%s decided_by=%s items=%d",
-                route.tier,
-                route.decided_by,
-                features.inventory_count,
-            )
-            return route.as_state()
-
-        selected_rows, other_rows = split_inventory_for_prompt(inventory, request.selected_item_ids)
-        # Phase 249: 그대로 먹는 재료는 검색어에 넣지 않는다(사용자가 고른 품목은 넣는다)
-        names = research_names(selected_rows, other_rows)
-
-        def run_recipe_research(query: str) -> str | None:
-            if ctx.search_available():
-                count_call()
-            return grounded_research(ctx, TASK_RECIPE_RESEARCH, query)
-
-        def generate_for_tier(
-            tier: str, build_prompt: Callable[..., str]
-        ) -> MenuRecommendationAgentOutput:
-            research: str | None = None
-            from_candidates: bool | None = None
-            research_cache.last_tier = tier
-            if tier == menu_graph.TIER_STANDARD:
-                if stage_holder is not None:
-                    stage_holder["stage"] = "recipe_research"
-                if bucket_configs()[BUCKET_GEMINI_FREE].configured:
-                    # Phase 256: 후보가 3개 이상이면 후보 요리 이름으로 질의를 만든다(그래프가
-                    # `build_prompt.candidate_titles` 로 넘긴다). 후보는 실행 안에서 바뀌지 않는다.
-                    titles = list(getattr(build_prompt, "candidate_titles", None) or [])
-                    query = recipe_research_prompt(names, request.fridge_only, titles)
-                    # 질의를 후보 이름으로 만들었는지 — 프롬프트의 웹검색 머리말·규칙이 이 값을 쓴다
-                    from_candidates = research_uses_candidates(titles)
-                    # Phase 223: 재생성 때 같은 질의를 다시 검색하지 않는다
-                    research = research_cache.fetch(lambda: run_recipe_research(query), query)
-            # Phase 256: 웹검색 참고 글은 프롬프트 안(재고 뒤·후보 앞)에 시작·끝 표시로 감싸 넣는다.
-            # 머리말·규칙은 질의를 후보 이름으로 만들었는지에 따라 달라진다.
-            # Phase 257: 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보
-            # 가운데 하나를 고르는 칸)을 넣고, 프롬프트에 그 칸의 규칙 한 줄을 넣는다. 그래프가
-            # `build_prompt.catalog_titles` 로 넘긴다(없으면 고정 형식·전과 같은 프롬프트).
-            # Phase 267: 목록에 붙은 표시(`CatalogTitles.strict`)를 잃지 않게 그대로 쓴다
-            catalog_titles = getattr(build_prompt, "catalog_titles", None) or []
-            # 설정(`AI_CATALOG_CHOICE_ENABLED=false`)으로 끄면 그 칸도 규칙 줄도 없다
-            # (Phase 256 과 같다)
-            if not settings.ai_catalog_choice_enabled:
-                catalog_titles = []
-            if catalog_titles:
-                prompt = build_prompt(
-                    research is not None, research, from_candidates, catalog_choice=True
+        # Phase 267: 후보가 보이면 첫 지시가 "후보에서 고른다"인 시스템 프롬프트
+        system_prompt = tier_system_prompt(
+            request.fridge_only,
+            bool(getattr(build_prompt, "candidates_shown", False)),
+            # Phase 267 보완: 후보만 고르게 하는 요청일 때만 "후보에 적힌 이름만"
+            bool(getattr(build_prompt, "candidates_only", False)),
+        )
+        if stage_holder is not None:
+            stage_holder["stage"] = f"synthesis:{tier}"
+        try:
+            if forced_bucket is not None:
+                output, used_model = _synthesize_on_bucket(
+                    ctx, bucket, system_prompt, prompt, count_call, catalog_titles=catalog_titles
                 )
             else:
-                prompt = build_prompt(research is not None, research, from_candidates)
-            if stage_holder is not None:
-                stage_holder["stage"] = f"synthesis:{tier}"
-            try:
-                output, used_model = _synthesize_on_bucket(
+                # 이 서버가 직접 받은 요청: 합성 호출마다 버킷을 고르고 예약한다
+                count_call()
+                output, used_model = synthesize_with_routing(
                     ctx,
-                    bucket,
-                    # Phase 267: 후보가 보이면 첫 지시가 "후보에서 고른다"인 시스템 프롬프트
-                    tier_system_prompt(
-                        request.fridge_only,
-                        bool(getattr(build_prompt, "candidates_shown", False)),
-                        # Phase 267 보완: 후보만 고르게 하는 요청일 때만 "후보에 적힌 이름만"
-                        bool(getattr(build_prompt, "candidates_only", False)),
-                    ),
+                    system_prompt,
                     prompt,
-                    count_call,
+                    stage_holder=stage_holder,
+                    progress_callback=progress_callback,
+                    progress_label=(
+                        "냉장고 재료 전용 메뉴 생성 중"
+                        if request.fridge_only
+                        else "AI 메뉴 생성 중"
+                    ),
                     catalog_titles=catalog_titles,
                 )
-            finally:
-                # Phase 257: 제공자가 그 형식을 거절해 고정 형식으로 다시 불렀으면 그래프에 알린다
-                # (실행 요약 `catalog.schema_fallback`). 실패로 끝나도 알린다.
-                if ctx.catalog_schema_fallback:
-                    build_prompt.catalog_schema_fallback = True  # type: ignore[attr-defined]
-            # Phase 257: 결과를 만든 호출이 고정 형식이었으면(거절돼 다시 불렀거나, 거절을 기억하는
-            # 동안) 그래프가 그 칸을 요구하지 않은 실행과 같게 보도록 알린다.
-            if catalog_titles and not ctx.catalog_choice_in_output:
-                build_prompt.catalog_choice_used = False  # type: ignore[attr-defined]
-            ctx.synthesis_model = used_model
-            return output
+        finally:
+            # Phase 257: 제공자가 그 형식을 거절해 고정 형식으로 다시 불렀으면 그래프에 알린다
+            # (실행 요약 `catalog.schema_fallback`). 실패로 끝나도 알린다.
+            if ctx.catalog_schema_fallback:
+                build_prompt.catalog_schema_fallback = True  # type: ignore[attr-defined]
+        # Phase 257: 결과를 만든 호출이 고정 형식이었으면(거절돼 다시 불렀거나, 거절을 기억하는
+        # 동안) 그래프가 그 칸을 요구하지 않은 실행과 같게 보도록 알린다.
+        if catalog_titles and not ctx.catalog_choice_in_output:
+            build_prompt.catalog_choice_used = False  # type: ignore[attr-defined]
+        ctx.synthesis_model = used_model
+        if pick_first:
+            # Phase 268 (Rust 빠른 추천과 같음): 검색 글 없이 고른 차례에 모델이 적은 레시피
+            # 주소는 확인할 길이 없다 → 비운다(링크는 고른 뒤 검색으로 찾는다). 유튜브 주소는
+            # 기존 확인(oEmbed)을 거치므로 그대로 둔다.
+            output = output.model_copy(
+                update={
+                    "menus": [
+                        m
+                        if m.recipe_url is None or is_allowed_youtube_url(m.recipe_url)
+                        else m.model_copy(update={"recipe_url": None})
+                        for m in output.menus
+                    ]
+                }
+            )
+        return output
 
-        compiled = build_menu_graph(
-            _LazySupervisor(build_supervisor, stage_holder),
-            recursion_limit=settings.ai_menu_recursion_limit,
-            verify_youtube=verify_youtube,
-            can_regenerate=can_regenerate,
-            decide=decide,
-            generate_for_tier=generate_for_tier,
-            can_escalate=can_escalate,
-        )
-
+    def attach_links(
+        menus: list[RecommendedMenu], allow_search: bool
+    ) -> tuple[list[RecommendedMenu], dict[str, int], list[int]]:
+        # Phase 268: 고른 뒤 링크 찾기(그래프 `attach_links` 노드)
         if stage_holder is not None:
-            stage_holder["stage"] = "deep_research"
-
-        hist = history or {}
-        final_state = compiled.invoke(
-            {
-                "inventory": inventory,
-                "request_context": prompt_request_context(request),
-                "recent_menus": list(hist.get("recent_menus") or []),
-                "recently_cooked": list(hist.get("recently_cooked") or []),
-                "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
-                "cooked_dish_types": dict(hist.get("cooked_dish_types") or {}),
-                "disliked_menus": list(hist.get("disliked_menus") or []),
-                "liked_dish_types": dict(hist.get("liked_dish_types") or {}),
-                "notices": [],
-                "route": None,
-                "agent_output": None,
-            }
+            stage_holder["stage"] = "attach_links"
+        return attach_recipe_links(
+            ctx,
+            menus,
+            allow_search=allow_search,
+            count_call=count_call,
         )
-    finally:
-        ctx.release(reservation)
+
+    compiled = build_menu_graph(
+        generate_for_tier=generate_for_tier,
+        verify_youtube=verify_youtube,
+        can_regenerate=can_regenerate,
+        decide=decide,
+        can_escalate=can_escalate,
+        attach_links=attach_links,
+    )
+
+    if stage_holder is not None:
+        stage_holder["stage"] = "deep_research"  # 옛 이름 그대로(오류 상세·로그의 단계 이름)
+
+    hist = history or {}
+    final_state = compiled.invoke(
+        {
+            "inventory": inventory,
+            "request_context": prompt_request_context(request),
+            "recent_menus": list(hist.get("recent_menus") or []),
+            "recently_cooked": list(hist.get("recently_cooked") or []),
+            "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
+            "cooked_dish_types": dict(hist.get("cooked_dish_types") or {}),
+            "disliked_menus": list(hist.get("disliked_menus") or []),
+            "liked_dish_types": dict(hist.get("liked_dish_types") or {}),
+            "notices": [],
+            "route": None,
+            "agent_output": None,
+        }
+    )
     for notice in final_state.get("notices") or []:
         ctx.add_notice(notice)
     # Phase 241: 실행 요약(수치만)을 맥락에 남긴다 — 워커 응답 `trace`. 실패해도 추천은 그대로.
@@ -2605,7 +2322,7 @@ def _run_live_langgraph_deepagent(
         if graph_trace:
             ctx.trace_info = menu_graph.finish_trace(
                 graph_trace,
-                llm_calls=int(usage_callback.call_count),
+                llm_calls=int(calls.call_count),
                 searches=sum(int(e.search_calls) for e in ctx.records),
                 recipe_cache_hit=research_cache.hits > 0,
                 search_skipped=bool(ctx.search_skipped),
@@ -2624,11 +2341,24 @@ def _run_live_langgraph_deepagent(
             502,
             details={"stage": "verify_and_match", "model": model_name},
         )
-    route = final_state.get("route")
-    if route:
-        # Phase 148: 검색하지 않아 빈 레시피 링크는 결정론적 검색 링크로 채운다
-        output = apply_no_search_links(output)
-        ctx.route_info = menu_graph.public_route(route)
+    if not rust_finishes and settings.youtube_api_key.strip():
+        # 이 서버가 직접 받은 요청(옛 빠른 추천이 하던 일): 영상이 없는 메뉴는 YouTube Data API 로
+        # 찾고 기존 확인(oEmbed)을 거친다. 워커는 하지 않는다(전과 같다 — Rust 가 결과를 정리한다).
+        if stage_holder is not None:
+            stage_holder["stage"] = "youtube_search"
+        enriched = enrich_menus_with_youtube_search(output)
+        output = enriched.model_copy(
+            update={
+                "menus": _apply_youtube_verification(
+                    list(enriched.menus),
+                    verify=verify_youtube and settings.ai_menu_youtube_verify_enabled,
+                    verifier=fetch_youtube_oembed,
+                )
+            }
+        )
+    # Phase 148·268: 링크를 찾지 못한 빈 레시피 링크는 결정론적 검색 링크로 채운다
+    output = apply_no_search_links(output)
+    ctx.route_info = menu_graph.public_route(final_state.get("route"))
     if ctx.synthesis_model is None:
         ctx.synthesis_model = model_name
     # Phase 261: 동네 기능을 없앴다 — 지역 칸은 언제나 같은 값
@@ -3193,8 +2923,12 @@ def synthesize_with_routing(
     stage_holder: dict[str, str] | None = None,
     progress_callback: Callable[[str], None] | None = None,
     progress_label: str = "AI 메뉴 생성 중",
+    catalog_titles: Sequence[str] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """SYNTHESIS over routed buckets; all-quota failure under strict guard -> 429."""
+    """SYNTHESIS over routed buckets; all-quota failure under strict guard -> 429.
+
+    Phase 268: 그래프의 생성 콜러블이 부른다(이 서버가 직접 받은 요청 — `run_menu_graph`).
+    `catalog_titles` 는 이 요청의 응답 형식에 넣는 후보 제목이다(합성·수리 같게)."""
     candidates = ctx.route(TASK_SYNTHESIS)
     if not candidates:
         raise ctx.quota_exhausted_error(TASK_SYNTHESIS)
@@ -3214,14 +2948,24 @@ def synthesize_with_routing(
             progress_callback(f"{progress_label} ({model_label})...")
         try:
             output, model_name = _call_bucket(
-                ctx, bucket, TASK_SYNTHESIS, system_prompt, user_prompt
+                ctx,
+                bucket,
+                TASK_SYNTHESIS,
+                system_prompt,
+                user_prompt,
+                catalog_titles=catalog_titles,
             )
             ctx.synthesis_model = model_name
             return output, model_name
         except StructuredOutputError as exc:
             ctx.release(reservation)
             reservation = None
-            repaired = _repair_output(ctx, system_prompt, exc.raw_text)
+            repaired = _repair_output(
+                ctx,
+                system_prompt,
+                exc.raw_text,
+                catalog_titles=catalog_titles,
+            )
             if repaired is not None:
                 ctx.synthesis_model = bucket_configs()[bucket].model_name
                 return repaired[0], ctx.synthesis_model
@@ -3350,7 +3094,6 @@ def fast_user_prompt(
     candidates: Sequence[Mapping[str, Any]],
     context_rules: str,
     urgency_rule: bool = True,
-    inventory_block: str | None = None,
     research_from_candidates: bool = False,
     catalog_choice: bool = False,
     other_names: Sequence[str] = (),
@@ -3401,9 +3144,7 @@ def fast_user_prompt(
         task = TASK_SENTENCE_FRIDGE_ONLY
     else:
         task = TASK_SENTENCE_DEFAULT
-    block = inventory_block if inventory_block is not None else inventory_prompt_block(
-        selected, other, urgency, other_names
-    )
+    block = inventory_prompt_block(selected, other, urgency, other_names)
     return compose_user_prompt(
         head=(
             f"요청 조건: {json.dumps(prompt_conditions(request_context), ensure_ascii=False)}\n"
@@ -3427,77 +3168,6 @@ def fast_system_prompt(
     return fast_default_system_prompt(candidates_shown, candidates_only)
 
 
-def _run_fast_structured_pipeline(
-    inventory: list[dict[str, Any]],
-    request: MenuRecommendationRequest,
-    stage_holder: dict[str, str] | None = None,
-    progress_callback: Callable[[str], None] | None = None,
-    usage_context: AiUsageContext | None = None,
-) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify."""
-    ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
-    _require_llm_configured()
-
-    fridge_only = request.fridge_only
-    # Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 단계(`prefetch_marts`)가 없다
-
-    system_prompt = fast_system_prompt(fridge_only)
-    selected_inventory, other_inventory = split_inventory_for_prompt(
-        inventory, request.selected_item_ids
-    )
-    inventory_block = _inventory_prompt_block(selected_inventory, other_inventory)
-
-    # --- RECIPE_RESEARCH (Gemini Google Search grounding) ---
-    if stage_holder is not None:
-        stage_holder["stage"] = "recipe_research"
-    # Phase 249: 그대로 먹는 재료는 검색어에서 빼고(고른 품목은 넣는다), 질의는 공용 함수로
-    names = research_names(selected_inventory, other_inventory)
-    recipe_research = grounded_research(
-        ctx, TASK_RECIPE_RESEARCH, recipe_research_prompt(names, fridge_only)
-    )
-    # Phase 263: 가격 정보를 없앴다 — 가격 검색 단계가 없다(검색은 레시피 검색 한 번뿐)
-
-    # Phase 256: 구역 순서·규칙은 Rust 빠른 추천과 같은 함수로 만든다. 이 옛 경로에는 실제 요리
-    # 후보·임박 표시가 없다(후보 없는 규칙, 옛 재고 머리말).
-    user_prompt = fast_user_prompt(
-        request_context=prompt_request_context(request),
-        selected=selected_inventory,
-        other=other_inventory,
-        recipe_research=recipe_research,
-        candidates=[],
-        context_rules="",
-        urgency_rule=False,
-        inventory_block=inventory_block,
-    )
-
-    raw_output, model_name = synthesize_with_routing(
-        ctx,
-        system_prompt,
-        user_prompt,
-        stage_holder=stage_holder,
-        progress_callback=progress_callback,
-        # Phase 263: 진행 안내의 `·가격` 을 뺐다
-        progress_label="냉장고 재료 전용 메뉴 생성 중" if fridge_only else "AI 메뉴 생성 중",
-    )
-    if settings.youtube_api_key.strip():
-        if stage_holder is not None:
-            stage_holder["stage"] = "youtube_search"
-        raw_output = enrich_menus_with_youtube_search(raw_output)
-    if stage_holder is not None:
-        stage_holder["stage"] = "verify_and_match"
-    verified = verify_and_match_output(
-        raw_output,
-        inventory,
-        selected_item_ids=request.selected_item_ids,
-        fridge_only=fridge_only,
-    )
-    # Phase 256 (Rust와 같음): 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는
-    # 웹검색 글에 나온 것만, 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로
-    # 채운다.
-    verified = apply_no_search_links(verified)
-    return verified, model_name
-
-
 def generate_menu_recommendation(
     *,
     household: Household,
@@ -3506,15 +3176,20 @@ def generate_menu_recommendation(
     progress_callback: Callable[[str], None] | None = None,
     usage_context: AiUsageContext | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Run stub, fast (tiered routing), or deepagents pipeline -> (verified_output, model_name).
+    """Run the stub or the live menu graph -> (verified_output, model_name).
 
     `model_name` is the model that actually handled the SYNTHESIS step. Every LLM call is
     recorded through `usage_context` (ai_usage_logs when DB-backed).
+
+    Phase 268: 살아 있는 추천은 언제나 LangGraph 그래프(`run_menu_graph`)로 만든다 — 실제 요리 후보
+    → 생성 → 검증 → 정책 → 채우기 → 링크 찾기. 후보 없이 한 번에 만들던 옛 빠른 추천과 DeepAgents
+    총괄 에이전트는 지웠다. 설정 `AI_MENU_PIPELINE`(`fast`·`deepagents`)은 이 서버에서는 같은 경로다
+    (Rust 서버에서는 `deepagents` 가 이 그래프를 돌리는 워커에 맡긴다는 뜻으로 남아 있다).
     """
     inventory = build_inventory_snapshot(active_items)
     # Phase 261: 동네 기능을 없앴다 — 가구 지역(`household.region_name`)·단골 마트
-    # (`household.preferred_marts`)·요청의 `region_override` 를 읽지 않는다. 어느 경로
-    # (stub·deepagents·fast)도 지역·마트 이름을 쓰지 않는다.
+    # (`household.preferred_marts`)·요청의 `region_override` 를 읽지 않는다. 어느 경로도 지역·마트
+    # 이름을 쓰지 않는다.
 
     if settings.ai_menu_mode.strip().lower() == "stub":
         raw = _generate_stub_output(
@@ -3534,49 +3209,18 @@ def generate_menu_recommendation(
     ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
     started = time.perf_counter()
     stage_holder = {"stage": "init"}
-    pipeline_mode = settings.ai_menu_pipeline.strip().lower()
     try:
-        if pipeline_mode == "deepagents":
-            if progress_callback is not None:
-                progress_callback("딥리서치 에이전트 실행 중...")
-            try:
-                verified = _run_live_langgraph_deepagent(
-                    inventory=inventory,
-                    request=request,
-                    stage_holder=stage_holder,
-                    usage_context=ctx,
-                )
-                ensure_fridge_only_menus(verified, request)
-                return _merge_notices(verified, ctx.notices), (
-                    ctx.synthesis_model or settings.openai_bulk_model
-                )
-            except AppError as app_err:
-                if app_err.code in {"AI_NOT_CONFIGURED", FRIDGE_ONLY_NO_MENU_CODE}:
-                    if app_err.code != "AI_NOT_CONFIGURED" or not settings.gemini_api_key.strip():
-                        raise
-                logger.warning(
-                    "DeepAgents pipeline failed (%s); falling back to fast structured pipeline",
-                    app_err.code,
-                )
-            except Exception as deep_exc:
-                if _is_auth_error(deep_exc):
-                    raise
-                logger.warning(
-                    "DeepAgents pipeline raised %s; falling back to fast structured pipeline",
-                    type(deep_exc).__name__,
-                )
-
-        # Phase 263: 가격 정보를 없앴다 — 냉장고 재료 전용일 때 띄우던 진행 안내
-        # (`가격 비교 단계 생략`)를 지웠다
-        verified, model_name = _run_fast_structured_pipeline(
+        verified = run_menu_graph(
             inventory=inventory,
             request=request,
             stage_holder=stage_holder,
-            progress_callback=progress_callback,
             usage_context=ctx,
+            progress_callback=progress_callback,
         )
         ensure_fridge_only_menus(verified, request)
-        return _merge_notices(verified, ctx.notices), model_name
+        return _merge_notices(verified, ctx.notices), (
+            ctx.synthesis_model or settings.openai_bulk_model
+        )
     except AppError:
         raise
     except Exception as exc:

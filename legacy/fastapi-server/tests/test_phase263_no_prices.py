@@ -203,19 +203,6 @@ def test_stub_output_has_missing_ingredients_without_prices() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _supervisor_kwargs(fridge_only: bool) -> dict[str, Any]:
-    import deepagents
-
-    captured: dict[str, Any] = {}
-    original = deepagents.create_deep_agent
-    deepagents.create_deep_agent = lambda **kw: captured.update(kw)  # type: ignore[assignment]
-    try:
-        ma.build_menu_supervisor(llm=None, include_web_search=False, fridge_only=fridge_only)
-    finally:
-        deepagents.create_deep_agent = original
-    return captured
-
-
 def test_no_prompt_mentions_prices_and_the_guard_stays_last() -> None:
     assert ma.DATA_ONLY_GUARD == GUARD
     texts: dict[str, str] = {
@@ -225,12 +212,8 @@ def test_no_prompt_mentions_prices_and_the_guard_stays_last() -> None:
         "tier_fridge_only": ma.tier_system_prompt(True),
         "grounded": ma.GROUNDED_SYSTEM_PROMPT,
     }
-    for fridge_only in (False, True):
-        kw = _supervisor_kwargs(fridge_only)
-        texts[f"supervisor_{fridge_only}"] = kw["system_prompt"]
-        (sub,) = kw["subagents"]
-        assert sub["name"] == "recipe_researcher"
-        texts[f"subagent_{fridge_only}"] = sub["system_prompt"]
+    # Phase 268: 총괄 에이전트·서브에이전트 프롬프트는 지웠다
+    assert not hasattr(ma, "build_menu_supervisor")
     for name, text in texts.items():
         # 시스템 프롬프트의 `추가 장보기 없이`(냉장고 재료 전용 설명)는 가격 이야기가 아니다
         for word in (*PRICE_WORDS, *PRICE_KEYS, "price_researcher"):
@@ -283,7 +266,8 @@ def test_user_prompts_have_one_research_block_and_no_price_words(fridge_only: bo
 
 def test_graph_has_no_price_node_and_route_has_no_price_fields() -> None:
     assert "price_lookup" not in mg.GRAPH_NODES
-    assert mg.GRAPH_NODES[-2:] == ("rerank", "explain")
+    # Phase 268: explain 뒤에 링크 찾기 노드가 있다
+    assert mg.GRAPH_NODES[-3:] == ("rerank", "explain", "attach_links")
     route = mg.decide_route(
         mg.RouteFeatures(inventory_count=10, selected_count=0, urgent_count=0, fridge_only=False)
     )
@@ -293,11 +277,8 @@ def test_graph_has_no_price_node_and_route_has_no_price_fields() -> None:
     # 예전 상태(가격 조사 상태가 든 route)를 받아도 응답에는 싣지 않는다
     old = {**state, "price_research": True, "price_lookup": "done"}
     assert "price_lookup" not in (mg.public_route(old) or {})
-    prompt = mg.decision_prompt(
-        mg.RouteFeatures(inventory_count=4, selected_count=0, urgent_count=0, fridge_only=False),
-        ("lite", "standard"),
-    )
-    assert "price" not in prompt and "가격" not in prompt
+    # Phase 268: 결정 모델(과 그 프롬프트)은 지웠다
+    assert not hasattr(mg, "decision_prompt")
 
 
 def test_no_search_links_fill_only_the_recipe_link() -> None:

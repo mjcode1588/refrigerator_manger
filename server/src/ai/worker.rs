@@ -1,4 +1,7 @@
 //! Phase 26: Python AI 워커 위임 클라이언트 (`deepagents` 파이프라인).
+//! Phase 268: 이름(`deepagents`)은 설정 값·주소에 남은 옛 이름이다 — 워커는 LangGraph 그래프 하나만 돌린다
+//! (DeepAgents 총괄 에이전트는 지웠다). 워커 그래프의 마지막 노드(`attach_links`)가 레시피 링크를 찾으므로
+//! 이 서버는 워커 결과에 다시 검색하지 않는다(`agent::LinkMode::CacheOnly`).
 //!
 //! 계약 (단일 기준: `docs/03-features/05-ai-menu-recommendation.md` 2.6절):
 //! `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`, 헤더 `X-Worker-Token`.

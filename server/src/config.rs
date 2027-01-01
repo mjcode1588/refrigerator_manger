@@ -267,6 +267,9 @@ settings_struct! {
     ai_strict_free_tier_guard: bool = true,
     ai_quota_safety_margin_percent: i64 = 10i64,
     ai_quota_low_percent: i64 = 80i64,
+    // Phase 268: 고른 요리의 링크 찾기는 오늘 남은 검색 수가 이 수 이하면 하지 않는다(남은 검색은 후보 없이
+    // 메뉴를 찾아야 하는 요청에 남긴다). 0 이면 검색 한도가 끝날 때까지 한다.
+    ai_link_search_reserve: i64 = 4i64,
     ai_premium_min_remaining_tokens: i64 = 60_000i64,
     ai_menu_estimated_tokens_per_run: i64 = 40_000i64,
     ai_max_output_tokens_per_call: i64 = 4000i64,

@@ -1,8 +1,12 @@
 //! AI 오늘의 메뉴 추천 파이프라인 (`app/services/menu_agent.py` 의 stub / fast 경로 포팅).
 //!
-//! LangGraph + DeepAgents 멀티 에이전트 파이프라인(`AI_MENU_PIPELINE=deepagents`)은 포팅하지 않았다.
+//! LangGraph 그래프(`AI_MENU_PIPELINE=deepagents` — 값 이름만 옛 이름이다)는 포팅하지 않았다.
 //! Phase 26: `PY_AI_WORKER_URL` 이 설정되어 있으면 Python AI 워커에 위임하고(쿼터 예약·사용량 기록·
 //! 검증은 Rust 가 수행), 미설정·워커 장애 시 fast 파이프라인으로 실행한다.
+//!
+//! Phase 268: 웹검색은 메뉴를 고른 **뒤**에 한다 — 검증·정책·채우기가 끝난 마지막 메뉴 제목으로 한 번 검색해
+//! 레시피 링크를 붙인다([`attach_recipe_links`], 규칙은 [`crate::ai::links`]). 후보 없이 메뉴를 만드는 요청만
+//! 전처럼 고르기 전에 재료 이름으로 검색한다. 워커 쪽 DeepAgents 총괄 에이전트·`deep` 등급·결정 모델은 지웠다.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
@@ -21,6 +25,10 @@ use crate::ai::dish_catalog::{
     dish_candidates, in_catalog, prompt_candidate_titles, snap_title,
 };
 use crate::ai::ingredient_match;
+use crate::ai::links::{
+    LINK_MAX_TITLES, LINK_SEARCH_MIN_SECONDS, LinkCounts, LinkHit, apply_hit, cache_key,
+    is_cacheable_link, match_links, needs_link, picked_links_prompt, relabel_source, trusted_hosts,
+};
 use crate::ai::llm::{
     CatalogSchemas, GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA, SCHEMA_PROVIDER_GEMINI,
     SCHEMA_PROVIDER_OPENAI, is_provider_call_timeout, schema_rejection_status,
@@ -34,7 +42,7 @@ use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
     FREE_QUOTA_EXHAUSTED_CODE, SEARCH_EXHAUSTED_NOTICE, TASK_RECIPE_RESEARCH, TASK_REPAIR,
     TASK_SUPERVISOR, TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
-    period_bounds,
+    period_bounds, search_quota_low,
 };
 use crate::ai::schema::{
     AgentOutput, AvailableIngredient, MAX_EXCLUDE_INGREDIENTS, MenuRecommendationRequest,
@@ -163,7 +171,7 @@ pub fn sanitize_recipe_url(url: Option<&str>) -> Option<String> {
     (upgraded.chars().count() <= MAX_RESULT_URL_CHARS).then_some(upgraded)
 }
 
-fn url_host(url: &str) -> Option<String> {
+pub(crate) fn url_host(url: &str) -> Option<String> {
     let (_, rest) = url.split_once(':')?;
     let after = rest.strip_prefix("//")?;
     let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
@@ -1693,13 +1701,15 @@ pub const TASK_SENTENCE_DEFAULT: &str = "위 냉장고 재료를 활용해 오�
 /// 이름으로 검색했으면 검색 글에는 다른 요리가 있으므로 보통 머리말을 쓴다.
 pub const RESEARCH_BLOCK_HEADER: &str = "웹검색 참고(레시피·영상):";
 pub const RESEARCH_BLOCK_HEADER_CANDIDATES: &str = "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):";
-/// Phase 256: 검색 질의에 넣는 후보 요리 수, 후보 이름으로 질의를 만드는 최소 후보 수.
-pub const RESEARCH_CANDIDATE_TITLES: usize = 5;
+/// Phase 256: 후보가 이 수 이상이면 메뉴를 후보에서 고른다고 보고 검색을 고른 뒤로 미룬다.
+/// Phase 268: 후보 앞쪽 5개 이름으로 질의를 만들던 상수(`RESEARCH_CANDIDATE_TITLES`)는 없앴다 — 검색은 고른
+/// 뒤에 마지막 메뉴 제목으로 한다([`crate::ai::links::picked_links_prompt`]).
 pub const RESEARCH_CANDIDATE_MIN: usize = 3;
 
-/// Phase 256 (워커 `research_uses_candidates`): 레시피 검색 질의를 후보 요리 이름으로 만드는지(후보가
-/// [`RESEARCH_CANDIDATE_MIN`]개 이상). 질의([`recipe_research_prompt`])와 프롬프트의 웹검색 머리말·규칙이
-/// 이 한 가지 판단을 같이 쓴다.
+/// Phase 256 (워커 `research_uses_candidates`): 후보가 [`RESEARCH_CANDIDATE_MIN`]개 이상인지.
+/// Phase 268: 참이면 메뉴를 고르기 전에는 검색하지 않고, 고른 뒤(검증·정책·채우기까지 끝난 마지막 메뉴)에 그
+/// 제목으로 한 번 검색해 링크를 붙인다([`attach_recipe_links`]). 거짓이면(후보 없이 만드는 요청) 전과 같이 재료
+/// 이름으로 먼저 검색한다([`recipe_research_prompt`]).
 pub fn research_uses_candidates(candidate_titles: &[&str]) -> bool {
     candidate_titles.len() >= RESEARCH_CANDIDATE_MIN
 }
@@ -1710,23 +1720,9 @@ pub const PROMPT_CANDIDATE_EXTRA_ROWS: usize = 12;
 /// Phase 249: 레시피 검색 질의(워커 `recipe_research_prompt` 와 같은 글). `names` 에는 그대로 먹는 재료를
 /// 넣지 않는다([`research_names`]).
 ///
-/// Phase 256: 실제 요리 후보가 [`RESEARCH_CANDIDATE_MIN`]개 이상이면 후보 요리 이름(앞에서
-/// [`RESEARCH_CANDIDATE_TITLES`]개)으로 질의를 만든다 — 검색이 다른 요리를 찾아 와 후보와 겨루지 않고 후보
-/// 요리의 링크를 채운다. 후보 이름은 목록의 말이다(사용자 글이 아니다).
-pub fn recipe_research_prompt(names: &str, fridge_only: bool, candidate_titles: &[&str]) -> String {
-    if research_uses_candidates(candidate_titles) {
-        // 냉장고 재료 전용이어도 꼬리 문장을 붙이지 않는다 — 요리는 이미 골랐고(후보는 냉장고 재료로 만들 수
-        // 있는 것만), 그 문장은 검색이 목록의 요리를 빼게 만들 수 있다.
-        let titles = candidate_titles
-            .iter()
-            .take(RESEARCH_CANDIDATE_TITLES)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ");
-        return format!(
-            "다음 한국 가정식의 실제 한국어 레시피 URL(만개의레시피 등)과 한국어 유튜브 레시피 영상 URL을 요리마다 하나씩 찾아 주세요: {titles}. 목록에 없는 요리는 추가하지 마세요."
-        );
-    }
+/// Phase 268: 후보 없이 메뉴를 만드는 요청에서만 쓴다(후보가 보이는 요청은 고른 뒤에 검색한다 —
+/// [`crate::ai::links::picked_links_prompt`]). 후보 이름으로 질의를 만들던 갈래는 없앴다.
+pub fn recipe_research_prompt(names: &str, fridge_only: bool) -> String {
     let tail = if fridge_only {
         " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요."
     } else {
@@ -2239,20 +2235,63 @@ pub async fn grounded_research(
     task_role: &str,
     prompt: &str,
 ) -> AppResult<Option<String>> {
+    let Some(result) = grounded_call(svc, ctx, task_role, prompt).await? else {
+        return Ok(None);
+    };
+    let sources: Vec<String> = result
+        .grounding_urls
+        .iter()
+        .filter_map(|u| sanitize_url(Some(u)))
+        .take(10)
+        .collect();
+    let mut text = truncate_chars(result.text.trim(), 3000);
+    if !sources.is_empty() {
+        text.push_str("\n출처 URL: ");
+        text.push_str(&sources.join(", "));
+    }
+    Ok(Some(text))
+}
+
+/// Phase 268: [`grounded_research`] 의 호출 부분 — 검색 결과 전체(답 글·출처)를 돌려준다. 경로·한도 확인,
+/// 예약, 사용량 기록은 전과 같다(검색 한도가 끝났으면 안내 문구를 남긴다).
+pub async fn grounded_call(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    task_role: &str,
+    prompt: &str,
+) -> AppResult<Option<crate::ai::llm::GeminiResult>> {
+    Ok(grounded_call_sent(svc, ctx, task_role, prompt, None)
+        .await?
+        .0)
+}
+
+/// Phase 268 (워커 `grounded_call_sent`): [`grounded_call`] 과 같고, 검색 호출을 **실제로 보냈는지**도 돌려준다
+/// — 경로·한도·예약에서 막히거나 마감이 가까워 보내지 않았으면 거짓이다(고른 뒤 링크 찾기의 `searched` 수치는
+/// 보낸 호출만 센다). `before_send` 는 보내기 바로 전에만 띄우는 진행 안내다(보내지 않는 호출에는 띄우지 않는다).
+pub async fn grounded_call_sent(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    task_role: &str,
+    prompt: &str,
+    before_send: Option<(&dyn ProgressSink, &str)>,
+) -> AppResult<(Option<crate::ai::llm::GeminiResult>, bool)> {
     let candidates = ctx.route(task_role).await?;
     if candidates.first().map(String::as_str) != Some(BUCKET_GEMINI_FREE) {
         ctx.search_skipped = true;
-        return Ok(None);
+        return Ok((None, false));
     }
     if !ctx.search_available().await? {
         ctx.search_skipped = true;
         ctx.add_notice(SEARCH_EXHAUSTED_NOTICE);
-        return Ok(None);
+        return Ok((None, false));
     }
     let Some(reservation) = ctx.reserve(BUCKET_GEMINI_FREE, true).await? else {
         ctx.search_skipped = true;
-        return Ok(None);
+        return Ok((None, false));
     };
+    if let Some((sink, text)) = before_send {
+        sink.update(text).await;
+    }
     let settings = ctx.settings.clone();
     let outcome = svc
         .gemini
@@ -2280,21 +2319,11 @@ pub async fn grounded_research(
         Err(e) => {
             tracing::warn!("Gemini grounded {task_role} skipped ({e})");
             ctx.search_skipped = true;
-            return Ok(None);
+            // 마감이 가까워 클라이언트가 보내지 않은 호출은 보낸 것으로 세지 않는다
+            return Ok((None, !e.is_deadline_skipped()));
         }
     };
-    let sources: Vec<String> = result
-        .grounding_urls
-        .iter()
-        .filter_map(|u| sanitize_url(Some(u)))
-        .take(10)
-        .collect();
-    let mut text = truncate_chars(result.text.trim(), 3000);
-    if !sources.is_empty() {
-        text.push_str("\n출처 URL: ");
-        text.push_str(&sources.join(", "));
-    }
-    Ok(Some(text))
+    Ok((Some(result), true))
 }
 
 /// 사용량 없이 끝난 호출이 제공자의 토큰을 썼을 수 있는지: 시간 초과 등(Phase 85) 또는
@@ -2722,6 +2751,183 @@ pub fn apply_no_search_links(output: AgentOutput) -> AgentOutput {
     AgentOutput { menus, ..output }
 }
 
+/// Phase 268: 고른 요리의 링크 찾기를 어디까지 할지.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    /// 기억에 없는 요리는 검색 한 번으로 찾는다(검색 한도가 적으면 하지 않는다).
+    Search,
+    /// 검색하지 않고 기억해 둔 링크만 쓴다 — 워커가 이미 링크를 찾았거나(같은 일을 두 번 하지 않는다), 이 실행이
+    /// 메뉴를 고르기 전에 이미 검색한 경우.
+    CacheOnly,
+}
+
+/// Phase 268: 마지막 메뉴(검증·정책·채우기까지 끝난 것)의 제목으로 레시피 링크를 찾아 붙인다.
+///
+/// - 링크가 비었거나 만개의레시피 검색 페이지인 메뉴만 본다([`needs_link`]). 실제 요리 목록으로 대신 만들거나
+///   채운 메뉴도 같다 — 다만 그 메뉴는 출처 표기(`만개의레시피 검색`)를 그대로 두고 만개의레시피 주소만 붙인다
+///   ([`apply_hit`] — 앱이 그 표기로 대신 만든 메뉴를 알아본다).
+/// - 목록의 요리는 기억([`crate::ai::links::LinkCache`])을 먼저 본다(기억해 둔 것이 있으면 붙이지 못해도 다시
+///   검색하지 않는다). 남은 제목이 있고 `mode` 가 [`LinkMode::Search`] 이면 그 제목들만 실은 질의로 검색을
+///   **한 번** 한다(사용량 기록은 `RECIPE_RESEARCH`).
+/// - 검색 한도가 끝났으면 기존 안내 문구를 남기고, 남은 검색이 예비분 이하면
+///   ([`crate::ai::quota::search_quota_low`], `AI_LINK_SEARCH_RESERVE`) 안내 없이 건너뛴다. 남은 시간이 짧아도
+///   건너뛴다 — 검색 호출이 실제로 나갈 수 있는 시간([`crate::ai::llm::deadline_call_timeout`] — 여유 20초 +
+///   최소 5초)이 남았을 때만 한다. 어느 경우든 메뉴는 검색 페이지 링크를 그대로 갖는다.
+/// - 진행 안내([`LINK_LOOKUP_PROGRESS`])와 `searched` 수치는 검색 호출을 실제로 보낸 때만 남는다.
+/// - 답 글의 주소는 [`match_links`] 로 제목에 맞춰 붙인다(모델이 옮겨 적지 않는다). 유튜브 주소는 기존 oEmbed
+///   확인을 거친다.
+/// - 찾은 주소는 알려진 레시피 사이트의 것만 기억한다([`is_cacheable_link`] — 그 검색의 출처에 있었다는
+///   이유로만 받은 호스트의 주소는 그 요청에만 쓴다). 찾지 못한 것은 기억하지 않는다.
+/// - 이 단계는 실패하지 않는다 — 검색·한도 조회가 실패해도 메뉴는 그대로 돌려준다.
+pub async fn attach_recipe_links(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    mut output: AgentOutput,
+    mode: LinkMode,
+    progress: Option<&dyn ProgressSink>,
+) -> AgentOutput {
+    let settings = ctx.settings.clone();
+    // 워커가 보낸 메뉴의 출처 표기를 링크에 맞춘다(대신 만든 메뉴는 `만개의레시피 검색` 그대로 둔다)
+    for menu in &mut output.menus {
+        relabel_source(menu);
+    }
+    let targets: Vec<usize> = (0..output.menus.len())
+        .filter(|i| needs_link(&output.menus[*i]))
+        .collect();
+    if targets.is_empty() {
+        return output;
+    }
+    ctx.trace.stage("attach_links");
+    let mut counts = LinkCounts::default();
+    let mut youtube_touched: Vec<usize> = Vec::new();
+    let mut pending: Vec<usize> = Vec::new();
+    for &i in &targets {
+        let cached = cache_key(&output.menus[i].title).and_then(|k| svc.link_cache.get(&k));
+        match cached {
+            Some(hit) => {
+                let (recipe, youtube) = apply_hit(&mut output.menus[i], &hit);
+                counts.cached += 1;
+                counts.attached += usize::from(recipe);
+                if youtube {
+                    youtube_touched.push(i);
+                }
+            }
+            None => pending.push(i),
+        }
+    }
+    pending.truncate(LINK_MAX_TITLES);
+    let mut searched: Vec<(usize, LinkHit)> = Vec::new();
+    if !pending.is_empty() && mode == LinkMode::Search {
+        // 남은 시간: 워커와 같은 하한([`LINK_SEARCH_MIN_SECONDS`])에 더해, 검색 호출이 실제로 나갈 수 있어야
+        // 한다 — Gemini 클라이언트가 호출을 보낼지 정하는 것과 같은 함수로 본다(남은 시간이 모자라면
+        // 클라이언트가 보내지 않는데 검색한 것처럼 안내·수치를 남기지 않게).
+        let now = tokio::time::Instant::now();
+        let time_ok = ctx.deadline.is_none_or(|d| {
+            d.saturating_duration_since(now)
+                >= std::time::Duration::from_secs(LINK_SEARCH_MIN_SECONDS)
+        }) && crate::ai::llm::deadline_call_timeout(
+            crate::ai::llm::MIN_CALL_TIMEOUT,
+            ctx.deadline,
+            now,
+        )
+        .is_some();
+        let status = match ctx.statuses(true).await {
+            Ok(mut map) => map.remove(BUCKET_GEMINI_FREE),
+            Err(e) => {
+                tracing::warn!("recipe link lookup skipped (quota status: {})", e.code);
+                None
+            }
+        };
+        match status {
+            _ if !time_ok => {}
+            None => {}
+            Some(s) if !s.configured => ctx.search_skipped = true,
+            Some(s) if s.search_limit <= 0 || s.searches_used >= s.search_limit => {
+                // 검색 한도가 끝남 — 기존 안내 문구 그대로
+                ctx.search_skipped = true;
+                ctx.add_notice(SEARCH_EXHAUSTED_NOTICE);
+                counts.skipped_quota = pending.len();
+            }
+            Some(s) if search_quota_low(&settings, &s) => {
+                // 한도가 적음 — 남은 검색은 후보 없이 만드는 요청에 남긴다(안내 없음)
+                ctx.search_skipped = true;
+                counts.skipped_quota = pending.len();
+            }
+            Some(_) => {
+                let titles: Vec<&str> = pending
+                    .iter()
+                    .map(|i| output.menus[*i].title.as_str())
+                    .collect();
+                let prompt = picked_links_prompt(&titles);
+                // 진행 안내는 호출을 보내기 바로 전에만 띄운다(경로·예약에서 막히면 띄우지 않는다)
+                let before_send = progress.map(|p| (p, LINK_LOOKUP_PROGRESS));
+                match grounded_call_sent(svc, ctx, TASK_RECIPE_RESEARCH, &prompt, before_send).await
+                {
+                    Ok((result, sent)) => {
+                        // 실제로 보낸 호출만 센다
+                        if sent {
+                            counts.searched = titles.len();
+                        }
+                        if let Some(result) = result {
+                            let trusted = trusted_hosts(&result.grounding_urls);
+                            let hits = match_links(&titles, &result.text, &trusted);
+                            searched = pending.iter().copied().zip(hits).collect();
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("recipe link lookup skipped ({})", e.code);
+                    }
+                }
+            }
+        }
+    }
+    for (i, hit) in &searched {
+        let (recipe, youtube) = apply_hit(&mut output.menus[*i], hit);
+        counts.attached += usize::from(recipe);
+        if youtube {
+            youtube_touched.push(*i);
+        }
+    }
+    if !youtube_touched.is_empty() {
+        // 붙인 유튜브 주소는 기존 확인(oEmbed)을 거친다 — 없는 영상이면 지운다
+        let subset: Vec<RecommendedMenu> = youtube_touched
+            .iter()
+            .map(|i| output.menus[*i].clone())
+            .collect();
+        let checked = apply_youtube_verification(
+            &settings,
+            subset,
+            settings.ai_menu_youtube_verify_enabled,
+            &*svc.youtube,
+        )
+        .await;
+        for (i, menu) in youtube_touched.iter().zip(checked) {
+            output.menus[*i] = menu;
+        }
+    }
+    // 검색으로 찾은 주소를 기억한다 — 목록의 요리만, 알려진 레시피 사이트의 주소만(그 검색의 출처에 있었다는
+    // 이유로만 받은 호스트의 주소는 기억하지 않는다). 대신 만든 메뉴에 붙이지 못한 다른 사이트의 주소도 그
+    // 요리의 주소로 기억해 둔다(다음 요청이 같은 검색을 되풀이하지 않게). 유튜브 주소는 확인을 통과한 것만.
+    for (i, hit) in &searched {
+        let menu = &output.menus[*i];
+        if let Some(key) = cache_key(&menu.title) {
+            let kept = LinkHit {
+                recipe_url: hit.recipe_url.clone().filter(|u| is_cacheable_link(u)),
+                youtube_url: hit.youtube_url.clone().filter(|u| {
+                    youtube_touched.contains(i) && menu.youtube_url.as_deref() == Some(u.as_str())
+                }),
+            };
+            svc.link_cache.put(&key, &kept);
+        }
+    }
+    ctx.trace.set_links(counts);
+    output
+}
+
+/// Phase 268: 링크를 찾는 동안의 진행 안내. 옛 앱은 이 글을 그대로 보이므로(새 앱은 모르는 글을 `메뉴를 준비하고
+/// 있어요`로 바꾼다) 짧고 부드러운 말로 둔다.
+pub const LINK_LOOKUP_PROGRESS: &str = "레시피를 찾아보고 있어요";
+
 pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
     if notices.is_empty() {
         return output;
@@ -3140,15 +3346,11 @@ pub async fn run_fast_structured_pipeline(
     ctx.trace
         .set_inventory_sent(selected.len() + other.len() + other_names.len());
 
-    *stage = "recipe_research".into();
-    // Phase 242: 실행 요약 단계
-    ctx.trace.stage(stage);
-    // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 검색어에 넣지 않는다(이름은 위에서 골랐다)
-    // Phase 256: 후보가 3개 이상이면 후보 요리 이름으로 질의를 만든다
+    // Phase 268: 후보가 3개 이상이면 메뉴를 고르기 전에는 검색하지 않는다 — 검색은 마지막 메뉴가 정해진 뒤 그
+    // 제목으로 한다([`attach_recipe_links`], `generate_menu_recommendation` 의 끝). 전에는 후보 앞쪽 5개
+    // 이름으로 먼저 검색했는데, 모델이 고른 요리와 자주 어긋나 링크가 비었다.
     let candidate_titles: Vec<&str> = candidates.iter().map(|c| c.title.as_str()).collect();
-    let recipe_prompt = recipe_research_prompt(&names, fridge_only, &candidate_titles);
-    // Phase 256: 질의를 후보 이름으로 만들었는지 — 프롬프트의 웹검색 머리말·규칙이 같은 판단을 쓴다
-    let research_from_candidates = research_uses_candidates(&candidate_titles);
+    let pick_first = research_uses_candidates(&candidate_titles);
     // Phase 257: 프롬프트에 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보 가운데
     // 하나를 고르는 칸)을 넣는다. 모델이 제목을 지어 쓰는 대신 형식 안에서 후보를 고른다. 요청마다 형식이
     // 달라지므로 OpenAI 의 형식 캐시는 맞지 않는다(그 형식의 첫 호출이 조금 느릴 수 있다).
@@ -3162,7 +3364,18 @@ pub async fn run_fast_structured_pipeline(
     // [`fast_user_prompt`])
     ctx.catalog_schemas =
         CatalogSchemas::for_titles_strict(&choice_titles, strict_choice).map(Arc::new);
-    let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
+    let recipe_research = if pick_first {
+        None
+    } else {
+        // 후보 없이 만드는 요청은 전과 같다 — 재료 이름으로 먼저 검색하고 그 글을 프롬프트에 싣는다
+        *stage = "recipe_research".into();
+        // Phase 242: 실행 요약 단계
+        ctx.trace.stage(stage);
+        // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 검색어에 넣지 않는다(이름은 위에서 골랐다)
+        let recipe_prompt = recipe_research_prompt(&names, fridge_only);
+        ctx.research_before_pick = true;
+        grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?
+    };
     // Phase 263: 가격 정보를 없앴다 — 가격 검색 단계(`price_research`)가 없다. 검색은 레시피 검색 한 번뿐이다.
 
     // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
@@ -3177,7 +3390,8 @@ pub async fn run_fast_structured_pipeline(
         recipe_research: recipe_research.as_deref(),
         candidates: &candidates,
         context_rules: &history_rules,
-        research_from_candidates,
+        // Phase 268: 후보 이름으로 만든 검색 글은 이제 프롬프트에 없다
+        research_from_candidates: false,
         catalog_choice: !choice_titles.is_empty(),
         other_names: &other_names,
     });
@@ -3212,6 +3426,16 @@ pub async fn run_fast_structured_pipeline(
     let (picked, not_in_list) = apply_catalog_choice(&mut raw_output, applied_titles, &candidates);
     if !applied_titles.is_empty() {
         ctx.trace.set_catalog_choice(picked, not_in_list);
+    }
+    if pick_first {
+        // Phase 268: 검색 글 없이 고른 요청에서 모델이 적은 레시피 주소는 확인할 길이 없다(검색 글에 나온 주소가
+        // 아니다) → 비운다. 링크는 고른 뒤 검색으로 찾고, 못 찾으면 검색 페이지 링크다. 유튜브 주소는 기존
+        // 확인(oEmbed)을 거치므로 그대로 둔다.
+        for menu in &mut raw_output.menus {
+            if !is_allowed_youtube_url(menu.recipe_url.as_deref()) {
+                menu.recipe_url = None;
+            }
+        }
     }
     if !settings.youtube_api_key.trim().is_empty() {
         *stage = "youtube_search".into();
@@ -3659,6 +3883,21 @@ pub const CATALOG_FALLBACK_MODEL_NAME: &str = "catalog-fallback";
 
 static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();
 
+/// Phase 268: `finish`(정책·채우기·안내 합치기) 뒤의 마지막 단계 — 링크를 찾아 붙이고, 그러다 생긴 안내
+/// (검색 한도 소진)를 결과에 합친다.
+async fn finish_links(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    output: AgentOutput,
+    mode: LinkMode,
+    progress: Option<&dyn ProgressSink>,
+) -> AgentOutput {
+    let before = ctx.notices.len();
+    let output = attach_recipe_links(svc, ctx, output, mode, progress).await;
+    let added: Vec<String> = ctx.notices.iter().skip(before).cloned().collect();
+    merge_notices(output, &added)
+}
+
 /// Run stub, deepagents (Python worker) or fast (tiered routing) pipeline -> (verified_output, model_name).
 pub async fn generate_menu_recommendation(
     svc: &AiServices,
@@ -3816,7 +4055,11 @@ pub async fn generate_menu_recommendation(
             };
             match run_deepagents_via_worker(svc, &worker_input, &mut stage, ctx).await {
                 Ok((verified, model_name)) => {
-                    return Ok((finish(verified, ctx)?, model_name));
+                    let out = finish(verified, ctx)?;
+                    // Phase 268: 워커가 이미 링크를 찾았다 — 여기서는 다시 검색하지 않는다(이 서버가 채운
+                    // 메뉴는 기억해 둔 링크만 쓴다. 대신 만든 메뉴의 출처 표기는 그대로 둔다)
+                    let out = finish_links(svc, ctx, out, LinkMode::CacheOnly, progress).await;
+                    return Ok((out, model_name));
                 }
                 Err(DeepAgentsFailure::Fatal(e)) => {
                     // Phase 252: 워커가 냉장고 재료 전용 메뉴를 찾지 못했다고 답한 경우(422)도 메뉴 0개
@@ -3839,6 +4082,9 @@ pub async fn generate_menu_recommendation(
                         )
                         .await;
                         if let Ok(out) = finish(empty, ctx) {
+                            // Phase 268: 워커는 메뉴를 내지 못했다(링크도 찾지 않았다) — 대신 만든 메뉴의
+                            // 링크를 여기서 찾는다
+                            let out = finish_links(svc, ctx, out, LinkMode::Search, progress).await;
                             let model_name = ctx
                                 .synthesis_model
                                 .clone()
@@ -3871,7 +4117,18 @@ pub async fn generate_menu_recommendation(
     ctx.trace.set_pipeline(PIPELINE_FAST);
     ctx.trace.set_inventory_sent(inventory.len());
     match run_fast_structured_pipeline(svc, &input, &mut stage, progress, ctx).await {
-        Ok((verified, model_name)) => Ok((finish(verified, ctx)?, model_name)),
+        Ok((verified, model_name)) => {
+            let out = finish(verified, ctx)?;
+            // Phase 268: 고른 뒤에 링크를 찾는다. 후보 없이 만드는 요청은 이미 고르기 전에 검색했으므로 또
+            // 검색하지 않는다(기억해 둔 링크만).
+            let mode = if ctx.research_before_pick {
+                LinkMode::CacheOnly
+            } else {
+                LinkMode::Search
+            };
+            let out = finish_links(svc, ctx, out, mode, progress).await;
+            Ok((out, model_name))
+        }
         Err(PipelineError::App(e)) => Err(e),
         Err(PipelineError::Llm(e)) => {
             let elapsed_ms = started.elapsed().as_millis() as i64;
