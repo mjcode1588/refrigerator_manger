@@ -396,7 +396,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
                     apiKeyConfigured = true, daisoMcpEnabled = false, dailyLimit = 3, usedToday = 1, remainingToday = 2,
                 ),
                 activeItems = menuItems,
-                onGenerate = { _, _, _, _, _, _, _, _, _, _, _ -> generated++ },
+                onGenerate = { _, _, _, _, _, _, _, _, _ -> generated++ },
                 onAddMissingToShopping = { _, _, _, _ -> },
             )
         }
@@ -470,7 +470,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
                 isGenerating = false,
                 activeItems = menuItems,
                 latestCompletedRecommendationId = latestCompleted(),
-                onGenerate = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                onGenerate = { _, _, _, _, _, _, _, _, _ -> },
                 onAddMissingToShopping = { _, _, _, _ -> },
                 onLatestCompletedConsumed = onConsumed,
             )

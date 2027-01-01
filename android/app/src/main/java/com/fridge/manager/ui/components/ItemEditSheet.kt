@@ -79,6 +79,7 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import com.fridge.manager.ui.main.AiDataNotice
 import com.fridge.manager.ui.main.EditSheetPhotoSaving
 import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.EditSheetLotHint
@@ -587,6 +588,8 @@ fun ItemEditBottomSheet(
                 value = memo,
                 onValueChange = { memo = it },
                 label = { Text("메모 (선택)") },
+                // Phase 259: 메모가 AI 메뉴 추천에 함께 전달된다는 것을 알린다
+                supportingText = { Text(AiDataNotice.MEMO_HELPER) },
                 singleLine = false,
                 maxLines = 3,
                 shape = FreshKitchenShapes.Control,

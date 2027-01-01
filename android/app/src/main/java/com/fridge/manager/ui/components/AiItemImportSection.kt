@@ -175,7 +175,7 @@ fun AiItemImportSection(
         ) { galleryLauncher.launch("image/*") }
     }
 
-    // Phase 131: 원본 사본이 준비되면 프롬프트를 클립보드에 복사하고 공유 시트(챗봇 앱 선택)를 띄운다.
+    // Phase 131: 공유 사본이 준비되면 프롬프트를 클립보드에 복사하고 공유 시트(챗봇 앱 선택)를 띄운다.
     // 요청은 띄우기 전에 비우므로 회전·탭 이동 뒤에 다시 띄우지 않는다.
     val pendingShare = draft.pendingAiShare
     LaunchedEffect(pendingShare) {

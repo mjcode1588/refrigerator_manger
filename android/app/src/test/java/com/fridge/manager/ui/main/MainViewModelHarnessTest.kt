@@ -1,6 +1,11 @@
 package com.fridge.manager.ui.main
 
 import android.app.Application
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import java.io.File
+import com.fridge.manager.domain.menu.AiProviderPreference
+import androidx.test.core.app.ApplicationProvider
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import java.util.concurrent.CopyOnWriteArrayList
@@ -263,8 +268,6 @@ class MainViewModelHarnessTest {
             maxCookMinutes = null,
             stylePreference = null,
             prioritizeExpiring = true,
-            latitude = null,
-            longitude = null,
             regionOverride = null,
             excludeIngredients = exclude,
         )
@@ -431,6 +434,45 @@ class MainViewModelHarnessTest {
         assertHouseholdScopedStateIsEmpty()
         assertEquals(1, h.requests("POST", "/auth/logout").size)
         assertEquals(emptyList<Any>(), vm.shoppingItems.value)
+    }
+
+    // Phase 259: 로그아웃하면 기기에 남은 사진 임시 파일과 가구별 추천 조건(직접 적은 스타일)을 지운다
+    @Test
+    fun logoutClearsPhotoCachesAndSavedMenuConditions() {
+        val cache = ApplicationProvider.getApplicationContext<Application>().cacheDir
+        val leftovers = LogoutLeftovers.PHOTO_CACHE_DIR_NAMES.map { name ->
+            File(File(cache, name).apply { mkdirs() }, "leftover.jpg").apply { writeText("x") }
+        }
+        val unrelated = File(File(cache, "phase259-other").apply { mkdirs() }, "keep.bin").apply { writeText("x") }
+        runBlocking {
+            h.aiMenuPreferences.setMenuConditions(hh, MenuConditionDefaults(style = "아이 반찬, 덜 맵게").encode())
+            h.aiMenuPreferences.setMenuConditions(2, MenuConditionDefaults(servings = 4).encode())
+            h.aiMenuPreferences.setProviderPreference(AiProviderPreference.GEMINI_FREE)
+        }
+        try {
+            // 화면이 쓰는 값도 저장한 조건을 보고 있다
+            h.awaitUntil(what = "saved conditions loaded") { vm.savedMenuConditions.value?.defaults?.style == "아이 반찬, 덜 맵게" }
+
+            h.onMain { vm.logout() }
+            h.awaitUntil(what = "logged out") {
+                !vm.isLoggingOut.value && vm.currentHouseholdId.value == null && vm.isLoggedIn.value == null
+            }
+            h.awaitUntil(what = "leftovers cleared") { leftovers.none { it.exists() } }
+
+            runBlocking {
+                assertNull(h.aiMenuPreferences.menuConditionsFlow(hh).first())
+                assertNull(h.aiMenuPreferences.menuConditionsFlow(2).first())
+                // 개인 자료가 아닌 AI 엔진 선호와 다른 캐시는 그대로다
+                assertEquals(AiProviderPreference.GEMINI_FREE, h.aiMenuPreferences.providerPreferenceFlow.first())
+            }
+            assertTrue(unrelated.exists())
+        } finally {
+            unrelated.parentFile?.deleteRecursively()
+            runBlocking {
+                h.aiMenuPreferences.clearAllMenuConditions()
+                h.aiMenuPreferences.setProviderPreference(AiProviderPreference.AUTO)
+            }
+        }
     }
 
     // ---- h. 다른 가구 참여 실패 ----

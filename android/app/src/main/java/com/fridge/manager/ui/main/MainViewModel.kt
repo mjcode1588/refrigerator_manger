@@ -81,6 +81,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -2073,7 +2074,7 @@ class MainViewModel @Inject constructor(
         // Phase 94: 프로세스 종료 뒤 되살린 초안(붙여 넣은 답변·대기열·입력값, 사진 제외)을 채우고,
         // 저장할 때마다 지금 초안을 JSON 으로 넘긴다(100KB 를 넘으면 답변·대기열을 빼고, 그래도 넘으면 저장 안 함)
         AddItemDraftSaved.attach(savedStateHandle, addItemDraft)
-        // Phase 131: 대기열이 끝나거나 초안을 비우면 챗봇에 보낸 원본 사본을 지운다
+        // Phase 131: 대기열이 끝나거나 초안을 비우면 챗봇에 보낸 공유 사본을 지운다
         addItemDraft.onAiShareFileReleased = { path ->
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { AiShareFiles.delete(appContext.cacheDir, path) }
@@ -2103,7 +2104,7 @@ class MainViewModel @Inject constructor(
 
     /**
      * Phase 131: `사진 찍고 AI에 보내기`·`앨범 사진으로 AI에 보내기`. 한 장으로
-     * (1) 챗봇에 보낼 원본 사본(`cache/ai_share`)을 만들어 화면에 공유 요청을 남기고
+     * (1) 챗봇에 보낼 공유 사본(`cache/ai_share`)을 만들어 화면에 공유 요청을 남기고
      * (2) Phase 108 압축으로 품목 사진을 넣는다(붙여 넣은 답을 채워도 유지, 대기열 품목에도 다시 씀).
      */
     fun shareDraftPhotoToAi(uri: Uri, tempFilePath: String?) {
@@ -2113,7 +2114,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             PhotoPickRun.run(
                 compress = {
-                    // 촬영 임시 파일을 지우기 전에 원본 사본부터 만든다
+                    // 촬영 임시 파일을 지우기 전에 공유 사본부터 만든다
                     val shareFile = withContext(Dispatchers.IO) {
                         runCatchingCancellable { AiShareFiles.createShareCopy(appContext, uri) }.getOrNull()
                     }
@@ -3549,13 +3550,12 @@ class MainViewModel @Inject constructor(
         maxCookMinutes: Int?,
         stylePreference: String?,
         prioritizeExpiring: Boolean,
-        latitude: Double?,
-        longitude: Double?,
+        // Phase 259: 위도·경도 인자를 없앴다(위치를 모으지 않음)
         regionOverride: String?,
         selectedItemIds: List<Long> = emptyList(),
         fridgeOnly: Boolean = false,
         providerPreference: AiProviderPreference? = null,
-        // Phase 226: 이번 추천에만 뺄 재료(`exclude_ingredients`) — 화면 `onGenerate` 의 11번째 인자
+        // Phase 226: 이번 추천에만 뺄 재료(`exclude_ingredients`) — 화면 `onGenerate` 의 9번째 인자(Phase 259: 위도·경도 인자 제거)
         excludeIngredients: List<String> = emptyList(),
         resumeOnly: Boolean = false,
     ) {
@@ -3617,8 +3617,6 @@ class MainViewModel @Inject constructor(
                         selectedItemIds = sanitizedSelectedIds,
                         fridgeOnly = fridgeOnly,
                         providerPreference = preference.wire,
-                        latitude = latitude,
-                        longitude = longitude,
                         regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
                     ),
                     asyncMode = true,
@@ -3844,8 +3842,6 @@ class MainViewModel @Inject constructor(
             maxCookMinutes = null,
             stylePreference = null,
             prioritizeExpiring = true,
-            latitude = null,
-            longitude = null,
             regionOverride = null,
             resumeOnly = true,
         )
@@ -4494,7 +4490,19 @@ class MainViewModel @Inject constructor(
         runCatchingCancellable { ExpiryCheckWorker.cancel(appContext, notificationPreferences) }
         // Phase 100: 알림창에 남은 이전 가구 품목 알림을 지운다
         runCatching { NotificationHelper.cancelExpirySummary(appContext) }
+        // Phase 259: 기기에 남는 개인 자료도 지운다 — 사진 임시 폴더(챗봇에 보낸 사본·촬영 임시 파일·수정 시트 사진)는
+        // 로그아웃·세션 만료 모두, 가구별 추천 조건(직접 적은 `스타일` 글)은 직접 로그아웃할 때만.
+        // 서버 토큰 폐기(최대 4초)를 기다리는 사이 화면이 닫혀도 끝까지 하도록 그 앞에서, 취소되지 않게 IO 에서 한다.
+        withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir) }
+            if (!preservePendingPurchases) runCatching { aiMenuPreferences.clearAllMenuConditions() }
+        }
         if (preservePendingPurchases) repository.clearAfterSessionExpired() else repository.logout()
+        // Phase 259: 토큰을 지우는 사이 화면이 늦게 저장한 조건(스타일 입력 뒤 잠깐 기다렸다 저장)·방금 만든 사본까지 한 번 더 지운다
+        withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir) }
+            if (!preservePendingPurchases) runCatching { aiMenuPreferences.clearAllMenuConditions() }
+        }
         _logoutUnsentPurchaseCount.value = null
         // Phase 75: 같은 기기에서 다른 사용자가 같은 날 로그인해도 알림을 받도록 마지막 알림 날짜를 지운다
         notificationPreferences.clearLastNotifiedDate()

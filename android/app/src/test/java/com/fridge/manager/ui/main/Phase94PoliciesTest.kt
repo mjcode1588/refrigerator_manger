@@ -35,15 +35,10 @@ class Phase94PoliciesTest {
     // ── 메뉴 추천 입력 저장 변환 ──
 
     @Test
-    fun `고른 재료 id 와 GPS 좌표는 저장 뒤 그대로 되살린다`() {
+    fun `고른 재료 id 는 저장 뒤 그대로 되살린다`() {
         val saved = with(SelectedIdsSaver) { saverScope.save(listOf(3L, 1L, 2L)) }
         assertArrayEquals(longArrayOf(3L, 1L, 2L), saved)
         assertEquals(listOf(3L, 1L, 2L), SelectedIdsSaver.restore(saved!!))
-
-        val coords = with(GpsCoordsSaver) { saverScope.save(37.5 to 127.0) }
-        assertEquals(37.5 to 127.0, GpsCoordsSaver.restore(coords!!))
-        assertNull(with(GpsCoordsSaver) { saverScope.save(null) })
-        assertNull(GpsCoordsSaver.restore(doubleArrayOf(1.0)))
     }
 
     // ── 등록 초안 저장 ──

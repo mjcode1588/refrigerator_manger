@@ -145,7 +145,7 @@ class AddItemDraftState(
     var pendingAiShare by mutableStateOf<AiShareRequest?>(null)
         private set
 
-    /** 챗봇에 보낸 원본 사본 파일 경로. 대기열이 끝나거나 초안을 비우면 [onAiShareFileReleased] 로 지운다. */
+    /** 챗봇에 보낸 공유 사본 파일 경로. 대기열이 끝나거나 초안을 비우면 [onAiShareFileReleased] 로 지운다. */
     var aiShareFilePath: String? = null
         private set
 
@@ -180,7 +180,7 @@ class AddItemDraftState(
     fun isAiSharePickCurrent(generation: Int): Boolean = aiSharePickGeneration == generation
 
     /**
-     * Phase 135: [generation] 선택이 아직 최신(초기화·다시 고르기 없음)일 때만 원본 사본을 붙인다.
+     * Phase 135: [generation] 선택이 아직 최신(초기화·다시 고르기 없음)일 때만 공유 사본을 붙인다.
      * 아니면 늦게 끝난 사본 파일을 지우고 공유 창을 띄우지 않는다. 붙였으면 `true`.
      */
     fun attachAiShareFileIfCurrent(generation: Int, path: String): Boolean {
@@ -192,7 +192,7 @@ class AddItemDraftState(
         return true
     }
 
-    /** Phase 131: 원본 사본을 만들었다. 앞선 사본은 지우고 화면에 공유 요청을 남긴다. */
+    /** Phase 131: 공유 사본을 만들었다. 앞선 사본은 지우고 화면에 공유 요청을 남긴다. */
     fun attachAiShareFile(path: String) {
         val previous = aiShareFilePath
         if (previous != null && previous != path) onAiShareFileReleased?.invoke(previous)
@@ -614,7 +614,7 @@ class AddItemDraftState(
         submitIdempotencyKey.clear()
         uploadedPhotoKeys = null
         importedSnapshot = null
-        // Phase 131: 챗봇에 보낸 원본 사본과 기억한 사진도 비운다
+        // Phase 131: 챗봇에 보낸 공유 사본과 기억한 사진도 비운다
         releaseAiShare()
     }
 

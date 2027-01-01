@@ -195,8 +195,8 @@ class Phase162SheetsTest(private val fontScale: Float) {
                     remainingToday = 2,
                 ),
                 activeItems = menuItems,
-                // Phase 226: 11번째 인자(이번만 뺄 재료) 추가
-                onGenerate = { servings, cook, style, expiring, _, _, _, _, fridgeOnly, _, _ ->
+                // Phase 226: 마지막 인자(이번만 뺄 재료) 추가 · Phase 259: 위도·경도 인자 제거로 9개
+                onGenerate = { servings, cook, style, expiring, _, _, fridgeOnly, _, _ ->
                     onStyle(style)
                     onGenerate(GenerateCall(servings, cook, expiring, fridgeOnly))
                 },

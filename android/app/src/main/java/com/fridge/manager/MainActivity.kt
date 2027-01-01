@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) { runCatching { CameraTempFiles.cleanupStale(cacheDir) } }
             // Phase 116: 수정 시트가 열린 채 종료돼 남은 하루 지난 새 사진 캐시 파일 정리
             lifecycleScope.launch(Dispatchers.IO) { runCatching { EditSheetPhotoFiles.cleanupStale(cacheDir) } }
-            // Phase 131: 챗봇에 보낸 뒤 지우지 못한 하루 지난 원본 사본 정리
+            // Phase 131: 챗봇에 보낸 뒤 지우지 못한 하루 지난 공유 사본 정리
             lifecycleScope.launch(Dispatchers.IO) { runCatching { AiShareFiles.cleanupStale(cacheDir) } }
         }
 

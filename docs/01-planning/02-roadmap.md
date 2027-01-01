@@ -3082,12 +3082,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 800·PostgreSQL 800(10개 추가)·clippy(1.101 포함). 좌표를 보낸 요청 뒤 추천 행의 모든 칸과 활동 기록에 좌표 숫자·`GPS` 가 없음, 작업과 시작 시 복구는 그대로. 정리 명령은 미리보기가 아무것도 바꾸지 않음·적용이 정확히 대상만 고침·다시 실행 0건·그사이 바뀐 행 건너뜀을 확인.
 - 운영 실행(운영자): 미리보기 `docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data` → 백업 `BACKUP_TAG=_prescrub bash scripts/backup_db.sh` → 같은 명령 끝에 `--apply`.
 
+### Phase 259: 개인정보 점검 후속 — 위치 수집 중단, 사진 부가 정보, 로그아웃 뒤 남는 것 (Android·서버)
+2027-01-01 좌표 저장 문제(Phase 257·258)가 이전 점검들에서 걸러지지 않아, 같은 종류(필요 없이 수집·저장·전송되는 개인정보)를 전체 점검(읽기 전용). 서버에 같은 규모의 유출은 더 없었고, 아래가 남아 있었음.
+- [x] **앱의 위치 수집 제거 (Android)**: 오늘 메뉴 조건 창의 `현재 GPS` 칩을 켜면 추천 요청마다 좌표를 보냈는데, 서버는 이제 그 값을 쓰지 않음(받자마자 버림) — 효과 없이 위치만 보내는 상태. 칩·위치 읽기·요청의 위도·경도 칸·`ACCESS_COARSE_LOCATION` 권한을 모두 제거. 지역은 지금처럼 `주변 마트 기준 동네` 입력과 가구의 동네 설정으로.
+- [x] **`사진 찍고 AI에 보내기`가 원본 사진을 넘기던 것 (Android)**: 4MB 이하 JPEG 은 가공 없이 복사해 고른 앱에 넘겨, 카메라가 넣은 촬영 위치·기기 모델·시각(EXIF)이 함께 나갈 수 있었음. 항상 다시 인코딩(방향은 픽셀에 반영, 긴 변 2560px·품질 90)해 부가 정보를 뺌(테스트로 고정). 다른 사진 경로는 확인 결과 원본을 보내지 않음(품목 사진은 항상 WebP 로 다시 인코딩).
+- [x] **로그아웃 뒤 기기에 남던 것 (Android)**: 사진 임시 폴더 3곳(`ai_share`·`camera_photos`·`edit_sheet_photos`)을 로그아웃·세션 만료 때, 가구별로 기억한 추천 조건(직접 쓴 스타일 포함)을 로그아웃 때 지움. 화면이 닫혀도 끝까지 하도록 취소 불가 구간에서.
+- [x] **메모가 AI 에 전달된다는 안내 (Android)**: 등록 화면·수정 창의 메모 칸 아래 `메모는 AI 메뉴 추천에 함께 전달돼요.`, 조건 창에 `냉장고 재료 이름·수량·유통기한과 메모가 AI 추천에 쓰여요.`
+- [x] **테스트(Android)**: `testDebugUnitTest` 1351개(16개 추가 — 요청 JSON 에 좌표 없음, 매니페스트에 위치 권한 없음, 공유 사본에 EXIF 없음, 로그아웃 정리), `lintDebug`.
+- 서버 쪽(구버전 앱이 보내는 좌표 버리기, 구성원 목록의 이메일 칸 제거, 부가 정보가 든 사진 거부, 외부로 나가는 동네 이름 줄이기)은 이어서 반영.
+- 운영자 확인: Play Console 의 데이터 보안 항목에서 위치 수집 표시를 빼야 함. 실기기 확인: 업데이트 뒤 시스템 설정에 위치 권한이 없는지, 공유한 사진의 글자가 읽히는지.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 259 구현(Android)** — 위치 수집 제거(`현재 GPS` 칩·권한), `AI에 보내기` 사진을 항상 다시 인코딩(EXIF 제거), 로그아웃 때 사진 임시 폴더·추천 조건 정리, 메모가 AI 에 전달된다는 안내. (`TodayMenuScreen.kt`, `AiShareFiles.kt`, `MainViewModel.kt`, `AiMenuPreferences.kt`, `AndroidManifest.xml`, `Phase259Policies.kt`)
 - **2027-01-01**: **Phase 258 구현** — 추천 요청 원문에 좌표를 저장하지 않음, 예전 기록의 좌표를 지우는 관리 명령 `scrub-location-data`(기본 미리보기, 자동 실행 없음). (`server/src/admin_scrub.rs`, `main.rs`, `ai/schema.rs`, `routes/menu_recommendations.rs`)
 - **2027-01-01**: **Phase 257 구현** — 출력 형식에 후보 선택 칸(`catalog_title`)과 거부·시간 초과 안전장치, 서버가 정하는 칸 제거, 추천 결과·활동 기록의 지역 표시에서 GPS 좌표 제거(개인정보). (`server/src/ai/llm.rs`, `agent.rs`, `dish_catalog.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`, `server/compose.prod.yml`)
 - **2027-01-01**: **Phase 256 구현** — AI 메뉴 추천 지시문을 다시 짬: 구역 순서(재고 → 검색 참고 → 실제 요리 후보 → 할 일 → 규칙), 후보 기준 웹검색, 예시 이름·반복·낡은 줄 제거, 다시 생성 안내, 제목 표기 맞춤·재고 보정. (`server/src/ai/agent.rs`, `dish_catalog.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`)

@@ -445,8 +445,7 @@ data class MenuRecommendationRequestDto(
     @SerialName("fridge_only") val fridgeOnly: Boolean = false,
     // Phase 24: "auto" | "openai_bulk" | "gemini_free" | "balanced_premium" (null이면 서버 routing_strategy 사용)
     @SerialName("provider_preference") val providerPreference: String? = null,
-    val latitude: Double? = null,
-    val longitude: Double? = null,
+    // Phase 259: `latitude`·`longitude` 는 보내지 않는다(서버도 쓰지 않음 — 없으면 null 로 읽는다)
     @SerialName("region_override") val regionOverride: String? = null,
 )
 

@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.AiDataNotice
 import com.fridge.manager.ui.main.MenuServingsOptions
 // Phase 226: 이번만 뺄 재료
 import com.fridge.manager.ui.main.ExcludeOnceIngredients
@@ -19,13 +20,6 @@ import com.fridge.manager.ui.main.LikedMenus
 import com.fridge.manager.ui.main.MenuShareText
 import androidx.compose.material.icons.outlined.Share
 import android.content.Intent
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -63,7 +57,6 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
@@ -126,7 +119,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import com.fridge.manager.ui.main.ExternalLinkOpen
-import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
 import com.fridge.manager.ui.main.Phase115LinkPolicy
 import com.fridge.manager.ui.main.Phase115MenuFailure
@@ -149,7 +141,6 @@ import com.fridge.manager.ui.main.MenuCookTimeLabel
 import com.fridge.manager.ui.main.MenuReasonText
 import com.fridge.manager.ui.main.ReasonInventoryItem
 import com.fridge.manager.ui.main.SavedMenuConditions
-import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.toSafeExternalHttpsUrl
 import com.fridge.manager.domain.menu.AiProviderPreference
@@ -208,8 +199,7 @@ fun TodayMenuScreen(
         maxCookMinutes: Int?,
         stylePreference: String?,
         prioritizeExpiring: Boolean,
-        latitude: Double?,
-        longitude: Double?,
+        // Phase 259: 위치(위도·경도)는 더 이상 읽지도 보내지도 않는다 — 동네는 직접 적은 값만 쓴다
         regionOverride: String?,
         selectedItemIds: List<Long>,
         fridgeOnly: Boolean,
@@ -246,7 +236,6 @@ fun TodayMenuScreen(
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     // Phase 121: 외부 링크는 http를 https로 올려서 열고, 그 밖의 스킴은 열지 않는다. Phase 94: 열 앱이 없으면 안내한다
     val openExternalUrl: (String) -> Unit = { url ->
@@ -306,10 +295,8 @@ fun TodayMenuScreen(
     var maxCookMinutes by rememberSaveable { mutableStateOf<Int?>(30) }
     var stylePreference by rememberSaveable { mutableStateOf("") }
     var prioritizeExpiring by rememberSaveable { mutableStateOf(true) }
-    var useGps by rememberSaveable { mutableStateOf(false) }
     var showConditionSheet by rememberSaveable { mutableStateOf(false) }
-    var gpsCoords by rememberSaveable(stateSaver = GpsCoordsSaver) { mutableStateOf<Pair<Double, Double>?>(null) }
-    // Phase 143: `고급 설정`(GPS·동네·AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
+    // Phase 143: `고급 설정`(동네·AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
     var showAdvancedSettings by rememberSaveable { mutableStateOf(false) }
     var pickerPreselectIds by remember { mutableStateOf<List<Long>?>(null) }
 
@@ -385,18 +372,6 @@ fun TodayMenuScreen(
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            useGps = true
-            gpsCoords = readLastKnownCoarseLocation(context)
-        } else {
-            useGps = false
-            gpsCoords = null
-        }
-    }
-
     val isDailyLimitReached = aiMenuStatus?.isDailyLimitReached == true
     val validRecommendations = remember(recommendations) {
         recommendations.filter { it.status == "SUCCEEDED" && it.menus.isNotEmpty() }
@@ -453,8 +428,6 @@ fun TodayMenuScreen(
             maxCookMinutes,
             stylePreference,
             prioritizeExpiring,
-            if (useGps) gpsCoords?.first else null,
-            if (useGps) gpsCoords?.second else null,
             regionInput,
             TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems),
             fridgeOnlyOverride,
@@ -1491,7 +1464,7 @@ fun TodayMenuScreen(
                     )
                 }
 
-                // Phase 143: 고급 설정(GPS·동네·AI 엔진)은 접어 둔다
+                // Phase 143: 고급 설정(동네·AI 엔진)은 접어 둔다
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1518,45 +1491,7 @@ fun TodayMenuScreen(
                 }
                 AnimatedVisibility(visible = showAdvancedSettings) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            FilterChip(
-                                selected = useGps,
-                                onClick = {
-                                    if (useGps) {
-                                        useGps = false
-                                        gpsCoords = null
-                                    } else {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            useGps = true
-                                            gpsCoords = readLastKnownCoarseLocation(context)
-                                        } else {
-                                            permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                        }
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = if (useGps) "GPS 사용 중" else "현재 GPS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.LocationOn,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                    selectedLabelColor = FreshKitchenColors.Primary,
-                                    selectedLeadingIconColor = FreshKitchenColors.Primary,
-                                ),
-                            )
-
+                        // Phase 259: `현재 GPS` 칩을 없앴다 — 동네는 아래 칸에 직접 적는다(위치 권한을 쓰지 않음)
                         OutlinedTextField(
                             value = regionInput,
                             onValueChange = { text -> updateHouseholdInputs { it.copy(regionInput = text, regionEdited = true) } },
@@ -1576,6 +1511,12 @@ fun TodayMenuScreen(
                         )
                     }
                 }
+                // Phase 259: AI 에 무엇이 전달되는지 한 줄로 알린다(스크롤 구역 끝 — 아래 고정 버튼을 밀지 않는다)
+                Text(
+                    text = AiDataNotice.MENU_INPUTS,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
             }
 
                 Button(
@@ -2435,22 +2376,6 @@ private fun PriceOptionRow(
             }
         }
     }
-}
-
-@SuppressLint("MissingPermission")
-private fun readLastKnownCoarseLocation(context: Context): Pair<Double, Double>? {
-    return runCatching {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            ?: return null
-        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-        for (provider in providers) {
-            val loc = manager.getLastKnownLocation(provider)
-            if (loc != null) {
-                return loc.latitude to loc.longitude
-            }
-        }
-        null
-    }.getOrNull()
 }
 
 /**

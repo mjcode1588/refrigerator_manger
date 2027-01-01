@@ -137,14 +137,6 @@ class Phase131PoliciesTest {
 
     @Test
     fun shareCopyScaling_rules() {
-        assertTrue(AiShareCopyScaling.canCopyAsIs(3L * 1024 * 1024, isJpeg = true))
-        assertTrue(AiShareCopyScaling.canCopyAsIs(AiShareCopyScaling.MAX_BYTES, isJpeg = true))
-        assertFalse(AiShareCopyScaling.canCopyAsIs(AiShareCopyScaling.MAX_BYTES + 1, isJpeg = true))
-        assertFalse(AiShareCopyScaling.canCopyAsIs(1000, isJpeg = false))
-        assertFalse(AiShareCopyScaling.canCopyAsIs(-1, isJpeg = true))
-        assertTrue(AiShareCopyScaling.isJpegMime("image/jpeg"))
-        assertFalse(AiShareCopyScaling.isJpegMime("image/heic"))
-        assertFalse(AiShareCopyScaling.isJpegMime(null))
         assertEquals(2560 to 1920, AiShareCopyScaling.targetSize(4000, 3000))
         assertEquals(1440 to 2560, AiShareCopyScaling.targetSize(3024, 5376))
         assertEquals(1200 to 800, AiShareCopyScaling.targetSize(1200, 800))

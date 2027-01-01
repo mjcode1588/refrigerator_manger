@@ -414,7 +414,7 @@ class Phase253ScreensTest(private val fontScale: Float) {
                 isGenerating = generating,
                 activeItems = listOf(item(1, 2, "두부"), item(2, 2, "김치")),
                 latestCompletedRecommendationId = latestCompleted,
-                onGenerate = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                onGenerate = { _, _, _, _, _, _, _, _, _ -> },
                 onAddMissingToShopping = { _, _, _, _ -> },
                 onLatestCompletedConsumed = {
                     consumed++

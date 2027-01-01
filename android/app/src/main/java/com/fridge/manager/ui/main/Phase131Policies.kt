@@ -64,20 +64,14 @@ object AiQueuePhotoReuse {
 }
 
 /**
- * Phase 131: 챗봇에 보낼 원본 사진 사본(`cache/ai_share`) 크기 규칙.
+ * Phase 131: 챗봇에 보낼 사진 사본(`cache/ai_share`) 크기 규칙.
  *
- * 유통기한 글자를 읽기 좋도록 원본을 그대로 보내되, 4MB 를 넘거나 JPEG 가 아니면 긴 변 2560px JPEG(품질 90)로 다시 만든다.
+ * Phase 259: 원본을 그대로 보내던 규칙(JPEG·4MB 이하)을 없앴다 — 유통기한 글자를 읽기 좋도록 긴 변 2560px JPEG(품질 90)로
+ * 언제나 다시 만든다(EXIF 를 남기지 않기 위해).
  */
 object AiShareCopyScaling {
-    const val MAX_BYTES: Long = 4L * 1024 * 1024
     const val MAX_LONG_SIDE = 2560
     const val JPEG_QUALITY = 90
-
-    /** 원본 그대로 복사하면 되는지(`false` 면 다시 인코딩). 크기를 모르면([byteSize] < 0) 다시 인코딩한다. */
-    fun canCopyAsIs(byteSize: Long, isJpeg: Boolean): Boolean = isJpeg && byteSize in 0..MAX_BYTES
-
-    fun isJpegMime(mime: String?): Boolean =
-        mime != null && (mime.equals("image/jpeg", ignoreCase = true) || mime.equals("image/jpg", ignoreCase = true))
 
     /** 긴 변이 [MAX_LONG_SIDE] 이하가 되도록 줄인 크기. 이미 작으면 그대로. */
     fun targetSize(width: Int, height: Int): Pair<Int, Int> {

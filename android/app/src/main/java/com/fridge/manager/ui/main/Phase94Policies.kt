@@ -19,12 +19,6 @@ val SelectedIdsSaver: Saver<List<Long>, LongArray> = Saver(
     restore = { it.toList() },
 )
 
-/** Phase 94: GPS 좌표(위도·경도)를 `rememberSaveable` 로 보존할 때 쓰는 변환. 없으면 저장하지 않는다. */
-val GpsCoordsSaver: Saver<Pair<Double, Double>?, DoubleArray> = Saver(
-    save = { coords -> coords?.let { doubleArrayOf(it.first, it.second) } },
-    restore = { arr -> if (arr.size == 2) arr[0] to arr[1] else null },
-)
-
 /** Phase 94: 사용 가능한 무료 AI가 없을 때 추천 버튼 아래 안내. 초기화 시각을 알면 함께 보여 준다. */
 object NoFreeAiNotice {
     const val BASE = "사용 가능한 무료 AI가 없어요"

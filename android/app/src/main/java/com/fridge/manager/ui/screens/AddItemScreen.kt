@@ -2,6 +2,7 @@ package com.fridge.manager.ui.screens
 
 import androidx.compose.runtime.mutableIntStateOf
 import com.fridge.manager.ui.main.AfterRegisterNavigation
+import com.fridge.manager.ui.main.AiDataNotice
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
@@ -1321,6 +1322,13 @@ private fun AddItemForm(
                     )
                 }
             }
+            // Phase 259: 메모가 AI 메뉴 추천에 함께 전달된다는 것을 알린다
+            Text(
+                text = AiDataNotice.MEMO_HELPER,
+                style = MaterialTheme.typography.bodySmall,
+                color = FreshKitchenColors.TextMuted,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
             // Phase 222: 체크박스·안내 문구는 스크롤 영역 끝으로 옮겨, 키보드가 올라와도 입력란이 가려지지 않게 한다
             // Phase 215: 켜 두면 등록 뒤에도 이 탭에 머물고 장소·카테고리를 남긴다

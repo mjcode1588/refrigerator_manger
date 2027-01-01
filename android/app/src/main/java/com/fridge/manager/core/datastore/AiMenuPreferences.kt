@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fridge.manager.domain.menu.AiProviderPreference
+import com.fridge.manager.ui.main.LogoutLeftovers
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -54,7 +55,22 @@ class AiMenuPreferences @Inject constructor(
         }
     }
 
-    private fun menuConditionsKey(householdId: Long) = stringPreferencesKey("menu_conditions_$householdId")
+    private fun menuConditionsKey(householdId: Long) =
+        stringPreferencesKey(LogoutLeftovers.MENU_CONDITIONS_KEY_PREFIX + householdId)
+
+    /**
+     * Phase 259: 모든 가구의 추천 조건(직접 적은 `스타일` 글 포함)을 지운다 — 직접 로그아웃할 때.
+     * AI 엔진 선호는 그대로 둔다. 지운 개수를 돌려준다.
+     */
+    suspend fun clearAllMenuConditions(): Int {
+        var removed = 0
+        context.aiMenuDataStore.edit { prefs ->
+            val keys = prefs.asMap().keys.filter { LogoutLeftovers.isMenuConditionsKey(it.name) }
+            keys.forEach { prefs.remove(it) }
+            removed = keys.size
+        }
+        return removed
+    }
 
     /** Phase 94: 진행 중 AI 추천 기억. 없거나 일부만 있으면 `null`. */
     data class PendingRecommendation(val householdId: Long, val recommendationId: Long, val savedAtMs: Long)
