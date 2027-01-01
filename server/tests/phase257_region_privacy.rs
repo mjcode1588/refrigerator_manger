@@ -253,50 +253,50 @@ const CASES: [(Option<&str>, bool, &str); 3] = [
 
 #[test]
 fn result_label_never_carries_coordinates() {
-    let request = |coords: bool| MenuRecommendationRequest {
-        latitude: coords.then_some(LAT),
-        longitude: coords.then_some(LNG),
-        ..Default::default()
-    };
+    // Phase 259: 요청에 좌표 칸이 없다(예전 앱이 보내도 읽지 않는다) — 이름표는 처음부터 지역 이름뿐이다
+    let request = MenuRecommendationRequest::default;
     let household = |region: Option<&str>| HouseholdInfo {
         region_name: region.map(String::from),
         ..Default::default()
     };
-    // 안에서 쓰는 이름표는 전과 같다(좌표가 붙는다) — 결과에 넣는 이름표는 좌표를 뺀다
     assert_eq!(
-        resolve_region_label(&household(Some(REGION)), &request(true)),
-        GPS_LABEL
+        resolve_region_label(&household(Some(REGION)), &request()),
+        REGION
     );
     assert_eq!(
-        resolve_region_label(&household(None), &request(true)),
-        "GPS (37.4979, 127.0276)"
+        resolve_region_label(&household(None), &request()),
+        "대한민국"
     );
-    for (region, coords, expected) in CASES {
-        let label = result_region_label(&household(region), &request(coords));
+    for (region, _, expected) in CASES {
+        let label = result_region_label(&household(region), &request());
         assert_eq!(label, expected);
         assert_plain_name("label", &label);
     }
-    assert_eq!(
-        result_region_label(&household(None), &request(false)),
-        "대한민국"
-    );
-    // 직접 적은 지역(`region_override`)은 그대로 — 좌표 꼴로 적었으면 그것도 뺀다
-    let typed = MenuRecommendationRequest {
-        region_override: Some("부산 해운대구".into()),
-        ..request(true)
+    // 직접 적은 지역(`region_override`)은 그대로 — 좌표 꼴로 적었으면 그것은 뺀다
+    let typed = |text: &str| MenuRecommendationRequest {
+        region_override: Some(text.into()),
+        ..Default::default()
     };
     assert_eq!(
-        result_region_label(&household(Some(REGION)), &typed),
+        result_region_label(&household(Some(REGION)), &typed("부산 해운대구")),
         "부산 해운대구"
     );
-    // 한도(120자)로 잘려 좌표가 중간에 끊긴 이름표도 좌표가 남지 않는다
+    assert_eq!(
+        result_region_label(&household(None), &typed(GPS_LABEL)),
+        REGION
+    );
+    // 예전 이름표(한도 120자로 잘려 좌표가 중간에 끊긴 것 포함)는 계속 알아본다
     let long = "가".repeat(100);
-    let cut = resolve_region_label(&household(Some(&long)), &request(true));
-    assert_eq!(cut.chars().count(), 120);
+    let cut: String = format!("{long} (GPS 37.4979, 127.0276)")
+        .chars()
+        .take(120)
+        .collect();
     assert_eq!(privacy_safe_region(&cut), long);
+    assert_eq!(privacy_safe_region(GPS_LABEL), REGION);
+    assert_eq!(privacy_safe_region("GPS (37.4979, 127.0276)"), "대한민국");
 
     // 샘플(stub) 결과: 좌표가 붙은 이름표를 받아도 지역·매장 이름에 싣지 않는다
-    let out = generate_stub_output(&[], &request(true), GPS_LABEL, Some("이마트"));
+    let out = generate_stub_output(&[], &request(), GPS_LABEL, Some("이마트"));
     assert_eq!(out.resolved_region, REGION);
     let dumped = out.to_json_string();
     assert_no_coordinates("stub output", &dumped);

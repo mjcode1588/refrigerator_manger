@@ -744,22 +744,29 @@ pub fn compact_inventory_for_prompt(
 /// 결과의 `resolved_region` 최대 길이 (`MenuRecommendationAgentOutput.resolved_region`).
 pub const RESOLVED_REGION_MAX_CHARS: usize = 120;
 
-/// Phase 112: 결과 스키마 한도(120자)로 자른다. 가구 지역 이름에 GPS 좌표가 붙으면 넘을 수 있어,
-/// 넘긴 채 저장하면 다시 읽을 때 검증에 실패해 빈 메뉴로 보였다.
+/// 지역 이름표: 요청에 직접 적은 지역(`region_override`) → 가구 지역 → `대한민국`.
+///
+/// Phase 112: 결과 스키마 한도(120자)로 자른다.
+/// Phase 259: 좌표를 붙이던 갈래(`서울 강남구 (GPS 37.4979, 127.0276)`·`GPS (37.4979, 127.0276)`)를 없앴다.
+/// 요청에 좌표 칸이 없으므로(예전 앱이 보내도 읽지 않는다) 이름표는 지역 이름뿐이다.
 pub fn resolve_region_label(
     household: &HouseholdInfo,
     request: &MenuRecommendationRequest,
 ) -> String {
-    truncate_chars(
-        &resolve_region_label_full(household, request),
-        RESOLVED_REGION_MAX_CHARS,
-    )
+    let label = match &request.region_override {
+        Some(r) => r.as_str(),
+        None => household
+            .region_name
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .unwrap_or("대한민국"),
+    };
+    truncate_chars(label, RESOLVED_REGION_MAX_CHARS)
 }
 
-/// Phase 257: 결과·응답·활동 기록에 넣는 지역 이름 — [`resolve_region_label`] 에서 좌표를 뺀 것
-/// ([`privacy_safe_region`]). 좌표는 요청한 사람의 위치이고 결과는 가구 구성원 모두가 보므로, 저장하는 결과·
-/// API 응답·활동 기록·워커 요청에는 좌표를 싣지 않는다. 좌표만 있고 가구 지역이 없으면 `대한민국`.
-/// 좌표는 이름표를 만드는 데만 쓰였다(가격·마트 조회는 지역 이름만 쓴다).
+/// Phase 257: 결과·응답·활동 기록에 넣는 지역 이름.
+/// Phase 259: 새 이름표에는 좌표가 붙지 않는다. [`privacy_safe_region`] 은 직접 적은 지역에 좌표 꼴
+/// (`… (GPS …)`)이 들어온 경우만 걸러 내는 안전망으로 남긴다.
 pub fn result_region_label(
     household: &HouseholdInfo,
     request: &MenuRecommendationRequest,
@@ -767,23 +774,28 @@ pub fn result_region_label(
     privacy_safe_region(&resolve_region_label(household, request))
 }
 
-fn resolve_region_label_full(
-    household: &HouseholdInfo,
-    request: &MenuRecommendationRequest,
-) -> String {
-    if let Some(r) = &request.region_override {
-        return r.clone();
+/// Phase 259: 서버 밖(마트 조회 MCP·검색 질의·LLM 프롬프트·AI 워커)으로 나가는 지역 이름을 거친 단위로 줄인다.
+///
+/// 지역 칸은 자유 입력(100자)이라 도로명·번지·동호수까지 적을 수 있다. 저장 값과 앱에 보여 주는 이름표는
+/// 그대로 두고, 밖으로 보내는 글에만 이 함수를 쓴다.
+///
+/// - 공백으로 나눈 토막 가운데 숫자가 든 토막은 버린다(번지·동호수·도로 번호·우편번호)
+/// - 남은 토막의 앞 3개까지만 쓴다(시·도 / 시·군·구 / 구·동 정도)
+/// - 남는 것이 없으면 `대한민국`
+///
+/// 예: `경기도 고양시 일산서구 탄현동 123-4 201호` → `경기도 고양시 일산서구`, `고양시 탄현동` → 그대로.
+pub fn coarse_region_for_third_parties(region: &str) -> String {
+    const MAX_TOKENS: usize = 3;
+    let kept: Vec<&str> = region
+        .split_whitespace()
+        .filter(|token| !token.chars().any(char::is_numeric))
+        .take(MAX_TOKENS)
+        .collect();
+    if kept.is_empty() {
+        "대한민국".into()
+    } else {
+        kept.join(" ")
     }
-    let region = household.region_name.as_deref().filter(|r| !r.is_empty());
-    if let (Some(lat), Some(lng)) = (request.latitude, request.longitude) {
-        return match region {
-            Some(r) => format!("{r} (GPS {lat:.4}, {lng:.4})"),
-            None => format!("GPS ({lat:.4}, {lng:.4})"),
-        };
-    }
-    region
-        .map(String::from)
-        .unwrap_or_else(|| "대한민국".into())
 }
 
 fn normalize_name(text: &str) -> String {
@@ -2176,7 +2188,11 @@ pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
 
 static GPS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(?GPS[^)]*\)?").unwrap());
 
-/// Strip exact GPS coordinates; only the region name goes to LLM prompts.
+/// 지역 이름표에서 좌표 부분(`… (GPS 37.4979, 127.0276)`·`GPS (37.4979, 127.0276)`)을 지운다.
+///
+/// Phase 259: 새로 만드는 이름표에는 좌표가 붙지 않는다([`resolve_region_label`]). 이 함수는 (1) Phase 257
+/// 이전에 저장된 행을 읽을 때, (2) 저장분 정리 도구(`admin_scrub`), (3) 직접 적은 지역이나 예전 워커의 답에
+/// 좌표 꼴이 섞인 경우의 안전망으로 남긴다 — 두 가지 옛 모양을 계속 알아본다.
 pub fn privacy_safe_region(resolved_region: &str) -> String {
     let cleaned = GPS_RE.replace_all(resolved_region, "").trim().to_string();
     if cleaned.is_empty() {
@@ -3116,7 +3132,9 @@ pub async fn run_fast_structured_pipeline(
     require_llm_configured(&settings)?;
     let request = input.request;
     let fridge_only = request.fridge_only;
-    let region = privacy_safe_region(input.resolved_region);
+    // Phase 259: 마트 조회(MCP)·가격 검색 질의·프롬프트의 `기준 지역` 에는 거친 지역 이름만 쓴다
+    // (결과의 `resolved_region` 은 아래 `verify_and_match_output` 이 `input.resolved_region` 으로 채운다)
+    let region = coarse_region_for_third_parties(&privacy_safe_region(input.resolved_region));
 
     let mut mart_context = String::new();
     if settings.daiso_mcp_enabled && !fridge_only {
@@ -3388,7 +3406,12 @@ async fn usage_totals_json(ctx: &AiUsageContext) -> AppResult<Value> {
 /// Phase 257: 워커에 보내는 요청 조건 — [`MenuRecommendationRequest::to_json`] 에서 좌표 값만 비운 것.
 fn worker_request_json(request: &MenuRecommendationRequest) -> Value {
     // Phase 258: 저장하는 요청 조건과 같은 함수를 쓴다
-    request.to_json_without_coordinates()
+    let mut v = request.to_json_without_coordinates();
+    // Phase 259: 직접 적은 지역(`region_override`)도 거친 이름으로 줄여 보낸다(워커는 이 값을 쓰지 않는다)
+    if let Some(region) = &request.region_override {
+        v["region_override"] = json!(coarse_region_for_third_parties(region));
+    }
+    v
 }
 
 /// 워커 요청 JSON (문서 2.6절 계약).
@@ -3408,7 +3431,9 @@ pub async fn build_worker_request(
         // Phase 257: 좌표(`latitude`·`longitude`)는 보내지 않는다(키는 그대로, 값은 null) — 워커는 좌표를
         // 쓰지 않는다. 지역도 좌표를 뺀 이름만 보낸다.
         "request": worker_request_json(input.request),
-        "resolved_region": privacy_safe_region(input.resolved_region),
+        // Phase 259: 워커는 받은 지역 이름으로 검색 질의·프롬프트를 만들므로 거친 이름만 보낸다. 결과의
+        // `resolved_region` 은 워커 답이 아니라 `input.resolved_region` 으로 채운다.
+        "resolved_region": coarse_region_for_third_parties(&privacy_safe_region(input.resolved_region)),
         "preferred_marts": input.preferred_marts,
         "bucket": bucket,
         "provider_preference": ctx.provider_preference,

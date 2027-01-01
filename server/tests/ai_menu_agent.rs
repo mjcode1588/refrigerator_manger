@@ -289,35 +289,25 @@ fn resolve_region_label_priority() {
         ..Default::default()
     };
     let empty = HouseholdInfo::default();
-    let req = |o: Option<&str>, lat: Option<f64>, lng: Option<f64>| MenuRecommendationRequest {
+    // Phase 259: 요청에 좌표 칸이 없다 — 이름표는 직접 적은 지역 → 가구 지역 → `대한민국`
+    let req = |o: Option<&str>| MenuRecommendationRequest {
         region_override: o.map(String::from),
-        latitude: lat,
-        longitude: lng,
         ..Default::default()
     };
     assert_eq!(
-        resolve_region_label(
-            &with_region,
-            &req(Some("부산 해운대구"), Some(37.5), Some(127.0))
-        ),
+        resolve_region_label(&with_region, &req(Some("부산 해운대구"))),
         "부산 해운대구"
     );
     assert_eq!(
-        resolve_region_label(&with_region, &req(None, Some(37.4979), Some(127.0276))),
-        "서울 강남구 역삼동 (GPS 37.4979, 127.0276)"
-    );
-    assert_eq!(
-        resolve_region_label(&empty, &req(None, Some(37.4979), Some(127.0276))),
-        "GPS (37.4979, 127.0276)"
-    );
-    assert_eq!(
-        resolve_region_label(&with_region, &req(None, None, None)),
+        resolve_region_label(&with_region, &req(None)),
         "서울 강남구 역삼동"
     );
-    assert_eq!(
-        resolve_region_label(&empty, &req(None, None, None)),
-        "대한민국"
-    );
+    assert_eq!(resolve_region_label(&empty, &req(None)), "대한민국");
+    let blank = HouseholdInfo {
+        region_name: Some(String::new()),
+        ..Default::default()
+    };
+    assert_eq!(resolve_region_label(&blank, &req(None)), "대한민국");
 }
 
 fn sample_agent_output(
@@ -1569,11 +1559,7 @@ async fn run_routing(
 async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     let s = routing_settings(|_| {});
     let fakes = routing_fakes();
-    let req = MenuRecommendationRequest {
-        latitude: Some(37.4979),
-        longitude: Some(127.0276),
-        ..Default::default()
-    };
+    let req = MenuRecommendationRequest::default();
     let (r, ctx) = run_routing(&fakes, &s, store(vec![]), None, req).await;
     let (out, model) = r.unwrap();
     assert_eq!(model, "gpt-5.6-luna");

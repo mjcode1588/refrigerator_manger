@@ -38,7 +38,75 @@ pub fn extract_household_id_from_media_key(image_key: &str) -> AppResult<i64> {
 }
 
 pub fn is_valid_webp_bytes(payload: &[u8]) -> bool {
-    payload.len() >= 12 && &payload[..4] == b"RIFF" && &payload[8..12] == b"WEBP"
+    // Phase 259: 머리말만 보던 검사를 RIFF 조각 목록 검사로 바꿨다
+    inspect_webp(payload).is_ok()
+}
+
+/// Phase 259: WebP 조각 목록을 훑어본 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebpInspection {
+    /// `EXIF` 또는 `XMP ` 조각이 들어 있는지(촬영 위치 같은 부가 정보가 실릴 수 있다).
+    pub has_metadata: bool,
+}
+
+/// Phase 259: WebP 파일이 아니거나 조각 크기가 맞지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MalformedWebp;
+
+/// Phase 259: 부가 정보(EXIF·XMP)가 든 사진을 거절할 때의 오류 코드 — 잘못된 이미지와 같은 코드(앱이 이미
+/// 아는 코드)이고 안내 문구만 다르다.
+pub const MEDIA_METADATA_ERROR_CODE: &str = "INVALID_MEDIA_FORMAT";
+/// Phase 259: 부가 정보(EXIF·XMP)가 든 사진을 거절할 때의 안내 문구.
+pub const MEDIA_METADATA_ERROR_MESSAGE: &str =
+    "사진에 들어 있는 부가 정보(촬영 위치 등)를 지운 뒤 다시 올려 주세요.";
+
+/// Phase 259: WebP(RIFF) 조각 목록을 처음부터 끝까지 훑는다. 공식 앱은 사진을 다시 인코딩해 올리므로
+/// (`Bitmap.compress` — `VP8 `/`VP8L`, 또는 `VP8X` + `ICCP`·`ALPH`) 부가 정보가 없지만, 다른 클라이언트는
+/// 촬영 위치가 든 `EXIF`·`XMP ` 조각을 실어 보낼 수 있다. 파일은 올린 그대로 저장되어 가구 구성원 모두가
+/// 받으므로 그런 조각이 있는지 알려 준다.
+///
+/// 규칙 (받은 버퍼만 읽고 따로 할당하지 않는다. 조각 하나에 한 번씩만 돌므로 버퍼 길이/8 번 이내로 끝난다):
+/// - 앞 12바이트는 `RIFF` + 크기(4바이트, 읽지 않음) + `WEBP`
+/// - 그 뒤는 조각의 나열: 이름 4바이트 + 크기 4바이트(리틀 엔디언) + 내용. 내용 길이가 홀수면 채움 1바이트
+///   (마지막 조각의 채움 바이트는 없어도 된다)
+/// - 첫 조각은 `VP8 `·`VP8L`·`VP8X` 중 하나여야 한다
+/// - 조각의 내용이 버퍼 끝을 넘으면 깨진 파일
+/// - 마지막 조각 뒤에 8바이트 미만이 남으면 거기서 끝낸다(조각 머리말이 들어갈 수 없는 길이)
+/// - RIFF 머리말의 크기 값은 믿지 않고 받은 버퍼 전체를 본다(그 크기 밖에 붙인 조각도 저장되기 때문)
+/// - 조각 이름이 정확히 `EXIF` 또는 `XMP ` 이면 부가 정보가 있는 것으로 본다. 다른 조각(`ICCP`·`ALPH`·
+///   `ANIM`·`ANMF`·모르는 이름)은 그대로 둔다
+pub fn inspect_webp(payload: &[u8]) -> Result<WebpInspection, MalformedWebp> {
+    const HEADER: usize = 12;
+    const CHUNK_HEADER: usize = 8;
+    if payload.len() < HEADER || &payload[..4] != b"RIFF" || &payload[8..12] != b"WEBP" {
+        return Err(MalformedWebp);
+    }
+    let mut rest = &payload[HEADER..];
+    let mut first = true;
+    let mut has_metadata = false;
+    while rest.len() >= CHUNK_HEADER {
+        let name = &rest[..4];
+        let size = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as u64;
+        let body = &rest[CHUNK_HEADER..];
+        if size > body.len() as u64 {
+            return Err(MalformedWebp);
+        }
+        if first && !matches!(name, b"VP8 " | b"VP8L" | b"VP8X") {
+            return Err(MalformedWebp);
+        }
+        first = false;
+        if matches!(name, b"EXIF" | b"XMP ") {
+            has_metadata = true;
+        }
+        // 홀수 길이면 채움 1바이트 (마지막 조각에는 없을 수 있다)
+        let advance = (size + (size & 1)).min(body.len() as u64) as usize;
+        rest = &body[advance..];
+    }
+    if first {
+        // 조각이 하나도 없다
+        return Err(MalformedWebp);
+    }
+    Ok(WebpInspection { has_metadata })
 }
 
 /// (detail_key, thumb_key)
@@ -140,12 +208,25 @@ pub async fn save_media_bytes(
             413,
         ));
     }
-    if !is_valid_webp_bytes(payload) {
-        return Err(AppError::new(
-            "INVALID_MEDIA_FORMAT",
-            "유효한 WebP 이미지 파일이 아닙니다.",
-            400,
-        ));
+    // Phase 259: 조각 목록까지 확인하고, 부가 정보(EXIF·XMP — 촬영 위치 등)가 든 사진은 저장하지 않는다
+    match inspect_webp(payload) {
+        Err(MalformedWebp) => {
+            return Err(AppError::new(
+                "INVALID_MEDIA_FORMAT",
+                "유효한 WebP 이미지 파일이 아닙니다.",
+                400,
+            ));
+        }
+        Ok(WebpInspection { has_metadata: true }) => {
+            return Err(AppError::new(
+                MEDIA_METADATA_ERROR_CODE,
+                MEDIA_METADATA_ERROR_MESSAGE,
+                400,
+            ));
+        }
+        Ok(WebpInspection {
+            has_metadata: false,
+        }) => {}
     }
     let target = resolve_media_path(settings, image_key)?;
     if let Some(parent) = target.parent() {
@@ -546,6 +627,134 @@ mod tests {
             build_media_url(&s, Some("/a/b.webp")).unwrap(),
             "/api/v1/media/a/b.webp"
         );
-        assert!(is_valid_webp_bytes(b"RIFF\0\0\0\0WEBPVP8 "));
+        // Phase 259: 조각 머리말(이름 + 크기)까지 있어야 한다
+        assert!(!is_valid_webp_bytes(b"RIFF\0\0\0\0WEBPVP8 "));
+        assert!(is_valid_webp_bytes(b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0"));
+    }
+
+    // Phase 259: WebP 조각 목록 검사
+
+    fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = name.to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+
+    fn webp(chunks: &[Vec<u8>]) -> Vec<u8> {
+        let body: Vec<u8> = chunks.concat();
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(body.len() as u32 + 4).to_le_bytes());
+        out.extend_from_slice(b"WEBP");
+        out.extend_from_slice(&body);
+        out
+    }
+
+    const CLEAN: Result<WebpInspection, MalformedWebp> = Ok(WebpInspection {
+        has_metadata: false,
+    });
+    const TAGGED: Result<WebpInspection, MalformedWebp> = Ok(WebpInspection { has_metadata: true });
+
+    #[test]
+    fn webp_without_metadata_is_accepted() {
+        // 단순 형식: 손실(VP8)·무손실(VP8L) — 내용 길이 짝수·홀수
+        assert_eq!(inspect_webp(&webp(&[chunk(b"VP8 ", &[1; 10])])), CLEAN);
+        assert_eq!(inspect_webp(&webp(&[chunk(b"VP8 ", &[1; 11])])), CLEAN);
+        assert_eq!(inspect_webp(&webp(&[chunk(b"VP8L", &[0x2f; 7])])), CLEAN);
+        // 확장 형식(VP8X): 색 프로필·투명도 — 안드로이드 인코더가 만들 수 있는 모양
+        let extended = webp(&[
+            chunk(b"VP8X", &[0x30, 0, 0, 0, 9, 0, 0, 9, 0, 0]),
+            chunk(b"ICCP", &[7; 33]),
+            chunk(b"ALPH", &[3; 5]),
+            chunk(b"VP8 ", &[1; 20]),
+        ]);
+        assert_eq!(inspect_webp(&extended), CLEAN);
+        // 확장 형식 머리말의 부가 정보 표시(EXIF 0x08·XMP 0x04)만 켜져 있고 조각이 없으면 통과
+        let flags_only = webp(&[
+            chunk(b"VP8X", &[0x0c, 0, 0, 0, 9, 0, 0, 9, 0, 0]),
+            chunk(b"VP8 ", &[1; 20]),
+        ]);
+        assert_eq!(inspect_webp(&flags_only), CLEAN);
+        // 움직이는 그림·모르는 조각도 통과
+        let animated = webp(&[
+            chunk(b"VP8X", &[0x02, 0, 0, 0, 9, 0, 0, 9, 0, 0]),
+            chunk(b"ANIM", &[0; 6]),
+            chunk(b"ANMF", &[0; 40]),
+            chunk(b"ZZZZ", b"EXIF\x04\0\0\0abcd"),
+        ]);
+        assert_eq!(inspect_webp(&animated), CLEAN);
+        // 마지막 조각의 채움 바이트가 없어도, 뒤에 8바이트 미만이 남아도 통과
+        let mut no_pad = webp(&[chunk(b"VP8 ", &[1; 11])]);
+        no_pad.pop();
+        assert_eq!(inspect_webp(&no_pad), CLEAN);
+        let mut tail = webp(&[chunk(b"VP8 ", &[1; 10])]);
+        tail.extend_from_slice(b"EXIF\0\0\0");
+        assert_eq!(inspect_webp(&tail), CLEAN);
+    }
+
+    #[test]
+    fn webp_with_exif_or_xmp_chunk_is_flagged() {
+        let header = chunk(b"VP8X", &[0x08, 0, 0, 0, 9, 0, 0, 9, 0, 0]);
+        let image = chunk(b"VP8 ", &[1; 20]);
+        let exif = chunk(b"EXIF", b"Exif\0\0MM\0*GPS");
+        let xmp = chunk(b"XMP ", b"<x:xmpmeta exif:GPSLatitude='37,41.47N'/>");
+        assert_eq!(
+            inspect_webp(&webp(&[header.clone(), image.clone(), exif.clone()])),
+            TAGGED
+        );
+        assert_eq!(
+            inspect_webp(&webp(&[header.clone(), image.clone(), xmp.clone()])),
+            TAGGED
+        );
+        // 그림보다 앞에 있어도, 둘 다 있어도, 빈 조각이어도, 단순 형식 뒤에 덧붙여도
+        assert_eq!(
+            inspect_webp(&webp(&[header.clone(), exif.clone(), xmp, image.clone()])),
+            TAGGED
+        );
+        assert_eq!(
+            inspect_webp(&webp(&[header, image.clone(), chunk(b"EXIF", b"")])),
+            TAGGED
+        );
+        assert_eq!(inspect_webp(&webp(&[image.clone(), exif.clone()])), TAGGED);
+        // RIFF 머리말의 크기 밖에 붙인 조각도 찾는다
+        let mut outside = webp(std::slice::from_ref(&image));
+        outside.extend_from_slice(&exif);
+        assert_eq!(inspect_webp(&outside), TAGGED);
+    }
+
+    #[test]
+    fn malformed_webp_is_rejected_without_panicking() {
+        let bad = Err(MalformedWebp);
+        assert_eq!(inspect_webp(b""), bad);
+        assert_eq!(inspect_webp(b"RIFF"), bad);
+        assert_eq!(inspect_webp(b"RIFF\0\0\0\0WEBP"), bad);
+        assert_eq!(inspect_webp(b"RIFF\0\0\0\0WEBPVP8 \0\0"), bad);
+        assert_eq!(inspect_webp(b"RIFF....WEBPdetail"), bad);
+        assert_eq!(inspect_webp(b"RIFF\0\0\0\0WAVEfmt \0\0\0\0"), bad);
+        // 첫 조각이 그림·확장 머리말이 아니다
+        assert_eq!(inspect_webp(&webp(&[chunk(b"ICCP", &[1; 4])])), bad);
+        // 조각 크기가 버퍼를 넘는다(최댓값 포함) — 첫 조각·뒤 조각 모두
+        let mut overrun = webp(&[chunk(b"VP8 ", &[1; 10])]);
+        overrun[16..20].copy_from_slice(&11u32.to_le_bytes());
+        assert_eq!(inspect_webp(&overrun), bad);
+        overrun[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(inspect_webp(&overrun), bad);
+        let mut second = webp(&[chunk(b"VP8 ", &[1; 10]), chunk(b"ICCP", &[1; 4])]);
+        let at = second.len() - 8;
+        second[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(inspect_webp(&second), bad);
+        // 어디서 잘라도 멈추지 않고 끝난다(잘린 파일은 통과하거나 깨진 파일로 본다)
+        let full = webp(&[
+            chunk(b"VP8X", &[0x08, 0, 0, 0, 9, 0, 0, 9, 0, 0]),
+            chunk(b"VP8 ", &[1; 21]),
+            chunk(b"EXIF", &[2; 9]),
+        ]);
+        for cut in 0..full.len() {
+            let _ = inspect_webp(&full[..cut]);
+        }
+        assert_eq!(inspect_webp(&full), TAGGED);
     }
 }

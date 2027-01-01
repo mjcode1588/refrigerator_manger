@@ -154,7 +154,7 @@ impl HouseholdResponse {
 pub struct HouseholdMemberResponse {
     pub user_id: i64,
     pub nickname: String,
-    pub email: Option<String>,
+    // Phase 259: 다른 구성원의 이메일은 돌려주지 않는다(`email` 칸 삭제). 본인 것은 `/users/me` 에 있다.
     pub role: String,
     #[serde(with = "crate::time::serde_dt")]
     pub joined_at: DateTime<Utc>,
@@ -462,7 +462,7 @@ async fn fetch_member_rows(
 ) -> AppResult<Vec<HouseholdMemberResponse>> {
     let rows = tx
         .fetch_all(
-            "SELECT u.id AS user_id, u.nickname, u.email, m.role, m.joined_at \
+            "SELECT u.id AS user_id, u.nickname, m.role, m.joined_at \
              FROM household_members m JOIN users u ON u.id = m.user_id \
              WHERE m.household_id = $1 ORDER BY m.joined_at, m.id",
             params![household_id],
@@ -473,7 +473,6 @@ async fn fetch_member_rows(
             Ok(HouseholdMemberResponse {
                 user_id: r.get("user_id")?,
                 nickname: r.get("nickname")?,
-                email: r.get("email")?,
                 role: r.get("role")?,
                 joined_at: r.get("joined_at")?,
             })

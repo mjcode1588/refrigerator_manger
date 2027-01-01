@@ -557,8 +557,9 @@ async fn item_photo_upload_and_registration() {
         format!("/api/v1/media/upload/{dkey}")
     );
 
-    let detail_bytes = b"RIFF....WEBPdetail";
-    let thumb_bytes = b"RIFF....WEBPthumb";
+    // Phase 259: 조각 목록까지 검사하므로 조각 하나(이름 + 크기 + 내용)를 갖춘 바이트를 쓴다
+    let detail_bytes = b"RIFF\x12\x00\x00\x00WEBPVP8 \x06\x00\x00\x00detail";
+    let thumb_bytes = b"RIFF\x12\x00\x00\x00WEBPVP8 \x06\x00\x00\x00thumb\x00";
     let up = put_bytes(
         &app,
         urls["detail_upload_url"].as_str().unwrap(),

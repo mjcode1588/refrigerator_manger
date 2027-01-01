@@ -766,13 +766,11 @@ async fn members_list_remove_and_leave() {
         .json();
     let arr = members.as_array().unwrap();
     assert_eq!(arr.len(), 3);
-    assert_eq!(
-        keys(&arr[0]),
-        ["user_id", "nickname", "email", "role", "joined_at"]
-    );
+    // Phase 259: 구성원 목록은 다른 사람의 이메일을 돌려주지 않는다(`email` 칸 없음)
+    assert_eq!(keys(&arr[0]), ["user_id", "nickname", "role", "joined_at"]);
     assert_eq!(arr[0]["user_id"], owner_id);
     assert_eq!(arr[0]["role"], "OWNER");
-    assert_eq!(arr[0]["email"], "minsu@example.com");
+    assert!(!members.to_string().contains("minsu@example.com"));
     assert_eq!(arr[1]["user_id"], a_id);
     assert_eq!(arr[1]["role"], "MEMBER");
 

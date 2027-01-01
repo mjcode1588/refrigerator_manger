@@ -479,17 +479,13 @@ fn no_search_links_fit_url_limit() {
 
 #[test]
 fn resolved_region_is_truncated_to_120_chars() {
-    let hh = HouseholdInfo {
-        region_name: Some("가".repeat(100)),
-        preferred_marts: None,
-        ..Default::default()
-    };
+    // Phase 259: 이름표에 좌표가 붙지 않아 가구 지역(100자 한도)만으로는 넘지 않는다. 한도를 넘는 값이
+    // 들어와도(예: 검증을 거치지 않고 만든 요청) 120자로 자른다.
     let req = MenuRecommendationRequest {
-        latitude: Some(37.4979),
-        longitude: Some(127.0276),
+        region_override: Some("가".repeat(150)),
         ..Default::default()
     };
-    let region = resolve_region_label(&hh, &req);
+    let region = resolve_region_label(&HouseholdInfo::default(), &req);
     assert_eq!(region.chars().count(), RESOLVED_REGION_MAX_CHARS);
     // Phase 115: 메뉴 0개는 저장 전 검사에서 실패하므로 메뉴 하나로 지역 길이만 확인한다.
     let out = AgentOutput::with_menus(&region, vec![RecommendedMenu::new("김치찌개", "요약")]);
@@ -501,8 +497,8 @@ fn resolved_region_is_truncated_to_120_chars() {
         ..Default::default()
     };
     assert_eq!(
-        resolve_region_label(&hh, &req),
-        "서울 (GPS 37.4979, 127.0276)"
+        resolve_region_label(&hh, &MenuRecommendationRequest::default()),
+        "서울"
     );
 }
 

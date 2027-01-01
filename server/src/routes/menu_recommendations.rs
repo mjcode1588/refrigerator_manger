@@ -995,6 +995,9 @@ async fn create_menu_recommendation(
 ) -> AppResult<Response> {
     let async_mode = query_bool(&query_map(&raw), "async_mode")?;
     let mut payload = MenuRecommendationRequest::parse_body(&body)?;
+    // Phase 259: 요청 본문은 여기서 버린다. 예전 앱이 보낸 좌표(`latitude`·`longitude`)는 `payload` 로 옮겨지지
+    // 않으므로 이 뒤로는 메모리에도 남지 않는다(로그·작업·워커 요청·DB 어디에도 가지 않는다).
+    drop(body);
     let settings = state.settings.clone();
     let household_id = member.household_id;
     let user_id = member.user.id;

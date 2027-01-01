@@ -105,6 +105,38 @@ class Phase259PoliciesTest {
         ExifInterface.TAG_SOFTWARE,
     )
 
+    /** WebP(RIFF) 조각 이름들 — 서버의 검사(`inspect_webp`)와 같은 방식으로 걷는다. */
+    private fun webpChunks(bytes: ByteArray): List<String> {
+        assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(bytes, 8, 4, Charsets.US_ASCII))
+        val names = mutableListOf<String>()
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            names += String(bytes, pos, 4, Charsets.US_ASCII)
+            val size = (bytes[pos + 4].toLong() and 0xff) or
+                ((bytes[pos + 5].toLong() and 0xff) shl 8) or
+                ((bytes[pos + 6].toLong() and 0xff) shl 16) or
+                ((bytes[pos + 7].toLong() and 0xff) shl 24)
+            pos += 8 + size.toInt() + (size % 2).toInt()
+        }
+        return names
+    }
+
+    // Phase 259: 서버가 EXIF·XMP 조각이 든 WebP 를 거부한다 — 앱이 올리는 사진은 걸리지 않아야 한다.
+    @Test
+    fun uploadedItemPhoto_hasNoMetadataChunk() {
+        val original = jpegWithExif()
+        val uri = Uri.fromFile(original)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { FileInputStream(original) }
+        val photos = com.fridge.manager.core.media.ImageCompressor.compressFromUri(context, uri)
+        for (bytes in listOf(photos.detailBytes, photos.thumbBytes)) {
+            val chunks = webpChunks(bytes)
+            assertTrue("첫 조각: $chunks", chunks.first() in setOf("VP8 ", "VP8L", "VP8X"))
+            assertFalse("EXIF 조각이 있음: $chunks", "EXIF" in chunks)
+            assertFalse("XMP 조각이 있음: $chunks", "XMP " in chunks)
+        }
+    }
+
     @Test
     fun shareCopy_smallJpegIsReencodedWithoutExif() {
         val original = jpegWithExif()

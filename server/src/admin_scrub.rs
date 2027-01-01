@@ -36,7 +36,7 @@ pub const BATCH_ROWS: i64 = 200;
 pub const MAX_EXAMPLES: usize = 3;
 const EXAMPLE_MAX_CHARS: usize = 100;
 
-/// 좌표 한 쌍 — `resolve_region_label` 의 `{lat:.4}, {lng:.4}` (소수 넷째 자리, 음수 가능, 쉼표 뒤 한 칸).
+/// 좌표 한 쌍 — Phase 259 이전 `resolve_region_label` 이 붙이던 `{lat:.4}, {lng:.4}` (소수 넷째 자리, 음수 가능, 쉼표 뒤 한 칸).
 const COORD_PAIR: &str = r"-?\d{1,3}\.\d{4}, -?\d{1,3}\.\d{4}";
 
 /// `{지역} (GPS 37.6912, 126.7654)` 의 뒷부분(앞 공백 포함) → 지운다.

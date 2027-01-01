@@ -702,8 +702,8 @@ pub struct MenuRecommendationRequest {
     pub selected_item_ids: Vec<i64>,
     pub fridge_only: bool,
     pub provider_preference: Option<String>,
-    pub latitude: Option<f64>,
-    pub longitude: Option<f64>,
+    // Phase 259: 좌표(`latitude`·`longitude`) 칸을 없앴다. 예전 앱은 계속 보내지만 서버는 읽지 않고 버린다
+    // ([`MenuRecommendationRequest::from_value`]). 저장·워커 요청의 JSON 에는 키만 `null` 로 남는다.
     pub region_override: Option<String>,
 }
 
@@ -718,8 +718,6 @@ impl Default for MenuRecommendationRequest {
             selected_item_ids: vec![],
             fridge_only: false,
             provider_preference: None,
-            latitude: None,
-            longitude: None,
             region_override: None,
         }
     }
@@ -764,22 +762,6 @@ fn blank_to_none(
             type_name(other)
         )),
     }
-}
-
-fn range_f(field: &str, v: Option<f64>, lo: f64, hi: f64) -> VResult<Option<f64>> {
-    if let Some(x) = v {
-        if x.is_nan() || x < lo {
-            return Err(format!(
-                "{field}: Input should be greater than or equal to {lo}"
-            ));
-        }
-        if x > hi {
-            return Err(format!(
-                "{field}: Input should be less than or equal to {hi}"
-            ));
-        }
-    }
-    Ok(v)
 }
 
 impl MenuRecommendationRequest {
@@ -886,8 +868,8 @@ impl MenuRecommendationRequest {
                 enum_value(v, &PROVIDER_PREFERENCES),
             )?),
         };
-        let latitude = range_f("latitude", o.opt_float("latitude")?, -90.0, 90.0)?;
-        let longitude = range_f("longitude", o.opt_float("longitude")?, -180.0, 180.0)?;
+        // Phase 259: `latitude`·`longitude` 는 읽지 않는다. 예전 앱이 보내도 값을 꺼내지 않으므로(형식·범위
+        // 검사도 하지 않는다 — 어떤 값이든 422 가 아니다) 좌표는 요청 본문 밖으로 나오지 않는다.
         let region_override = blank_to_none(
             o.get("region_override"),
             "region_override",
@@ -903,8 +885,6 @@ impl MenuRecommendationRequest {
             selected_item_ids,
             fridge_only,
             provider_preference,
-            latitude,
-            longitude,
             region_override,
         })
     }
@@ -915,6 +895,8 @@ impl MenuRecommendationRequest {
     }
 
     /// `model_dump(mode="json")`
+    ///
+    /// Phase 259: `latitude`·`longitude` 키는 저장된 행·워커 계약과 모양을 맞추려고 남기되 값은 항상 `null`.
     pub fn to_json(&self) -> Value {
         json!({
             "servings": self.servings,
@@ -925,23 +907,16 @@ impl MenuRecommendationRequest {
             "selected_item_ids": self.selected_item_ids,
             "fridge_only": self.fridge_only,
             "provider_preference": self.provider_preference,
-            "latitude": self.latitude,
-            "longitude": self.longitude,
+            "latitude": Value::Null,
+            "longitude": Value::Null,
             "region_override": self.region_override,
         })
     }
 
-    /// Phase 258: DB(`request_context_json`)·워커 요청에 남기는 요청 조건 — [`Self::to_json`] 과 키·순서는 같고
-    /// 좌표(`latitude`·`longitude`) 값만 `null` 이다. 좌표는 요청한 사람의 위치이고 지역 이름표를 만드는 데만
-    /// 쓰이므로(그 이름표에서도 좌표는 뺀다) 메모리에만 두고 저장하지 않는다.
+    /// Phase 258: DB(`request_context_json`)·워커 요청에 남기는 요청 조건 — 좌표 키는 그대로, 값은 `null`.
+    /// Phase 259: 요청에 좌표 칸이 없어져 [`Self::to_json`] 과 같다(부르는 곳의 뜻을 남기려고 이름을 둔다).
     pub fn to_json_without_coordinates(&self) -> Value {
-        let mut v = self.to_json();
-        for key in ["latitude", "longitude"] {
-            if let Some(slot) = v.get_mut(key) {
-                *slot = Value::Null;
-            }
-        }
-        v
+        self.to_json()
     }
 }
 
@@ -1331,10 +1306,19 @@ mod tests {
         assert!(req(json!({"servings": 11})).is_err());
         assert!(req(json!({"fridge_only": "yes"})).unwrap().fridge_only);
         assert!(req(json!({"fridge_only": 2})).is_err());
-        assert_eq!(
-            req(json!({"latitude": "37.5"})).unwrap().latitude,
-            Some(37.5)
-        );
+        // Phase 259: 좌표는 읽지 않고 버린다 — 어떤 값이 와도 422 가 아니고, 보내지 않은 요청과 같다
+        for coords in [
+            json!({"latitude": "37.5", "longitude": 127.0}),
+            json!({"latitude": 999, "longitude": -999.5}),
+            json!({"latitude": "서울", "longitude": [1, 2]}),
+            json!({"latitude": {"a": 1}, "longitude": true}),
+            json!({"latitude": null, "longitude": null}),
+        ] {
+            let parsed = req(coords).unwrap();
+            assert_eq!(parsed, req(json!({})).unwrap());
+            assert!(parsed.to_json()["latitude"].is_null());
+            assert!(parsed.to_json()["longitude"].is_null());
+        }
         assert_eq!(
             req(json!({"exclude_ingredients": [" a ", "", 3, "b"]}))
                 .unwrap()
