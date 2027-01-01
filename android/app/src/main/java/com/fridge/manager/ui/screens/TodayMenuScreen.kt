@@ -140,6 +140,7 @@ import com.fridge.manager.ui.main.CookedRecordOnly
 import com.fridge.manager.ui.main.MenuCookTimeLabel
 import com.fridge.manager.ui.main.MenuReasonText
 import com.fridge.manager.ui.main.ReasonInventoryItem
+import com.fridge.manager.ui.main.RecommendationMetaLine
 import com.fridge.manager.ui.main.SavedMenuConditions
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.toSafeExternalHttpsUrl
@@ -199,8 +200,8 @@ fun TodayMenuScreen(
         maxCookMinutes: Int?,
         stylePreference: String?,
         prioritizeExpiring: Boolean,
-        // Phase 259: 위치(위도·경도)는 더 이상 읽지도 보내지도 않는다 — 동네는 직접 적은 값만 쓴다
-        regionOverride: String?,
+        // Phase 259: 위치(위도·경도)는 더 이상 읽지도 보내지도 않는다
+        // Phase 261: 동네 인자도 없앴다(동네 기능 삭제)
         selectedItemIds: List<Long>,
         fridgeOnly: Boolean,
         providerPreference: AiProviderPreference?,
@@ -247,22 +248,19 @@ fun TodayMenuScreen(
 
     // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
     // Phase 94: 조건 입력은 `rememberSaveable` 로 보존한다(탭 이동·회전·프로세스 종료). 고른 재료는 가구별.
-    // Phase 98: 고른 재료·고른 추천·지역 입력은 저장한 가구 번호와 함께 키 없이 저장한다. 복원 직후 가구가 아직
+    // Phase 98: 고른 재료·고른 추천은 저장한 가구 번호와 함께 키 없이 저장한다. 복원 직후 가구가 아직
     // 없을 때 키가 바뀌어 값이 버려지지 않게 하고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌린다.
     val currentHouseholdId = household?.id
-    val currentHouseholdRegion = household?.regionName
     var savedHouseholdInputs by rememberSaveable(stateSaver = TodayMenuHouseholdInputs.Saver) {
         mutableStateOf(
-            TodayMenuHouseholdInputs.initial(currentHouseholdId, currentHouseholdRegion, initialSelectedRecommendationId),
+            TodayMenuHouseholdInputs.initial(currentHouseholdId, initialSelectedRecommendationId),
         )
     }
     val latestHouseholdId by rememberUpdatedState(currentHouseholdId)
-    val latestHouseholdRegion by rememberUpdatedState(currentHouseholdRegion)
     val latestInitialRecommendationId by rememberUpdatedState(initialSelectedRecommendationId)
     val householdInputs = TodayMenuHouseholdInputs.reconcile(
         savedHouseholdInputs,
         currentHouseholdId,
-        currentHouseholdRegion,
         initialSelectedRecommendationId,
     )
     SideEffect {
@@ -272,14 +270,12 @@ fun TodayMenuScreen(
         val current = TodayMenuHouseholdInputs.reconcile(
             savedHouseholdInputs,
             latestHouseholdId,
-            latestHouseholdRegion,
             latestInitialRecommendationId,
         )
         savedHouseholdInputs = change(current)
     }
     val selectedItemIds = householdInputs.selectedItemIds
     val selectedRecommendationId = householdInputs.selectedRecommendationId
-    val regionInput = householdInputs.regionInput
     // Phase 226: 이번만 뺄 재료(가구별 입력 — 가구를 바꾸면 비워진다)
     val excludeIngredients = householdInputs.excludeIngredients
     var fridgeOnly by rememberSaveable { mutableStateOf(false) }
@@ -296,7 +292,7 @@ fun TodayMenuScreen(
     var stylePreference by rememberSaveable { mutableStateOf("") }
     var prioritizeExpiring by rememberSaveable { mutableStateOf(true) }
     var showConditionSheet by rememberSaveable { mutableStateOf(false) }
-    // Phase 143: `고급 설정`(동네·AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
+    // Phase 143: `고급 설정`(AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
     var showAdvancedSettings by rememberSaveable { mutableStateOf(false) }
     var pickerPreselectIds by remember { mutableStateOf<List<Long>?>(null) }
 
@@ -428,7 +424,6 @@ fun TodayMenuScreen(
             maxCookMinutes,
             stylePreference,
             prioritizeExpiring,
-            regionInput,
             TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems),
             fridgeOnlyOverride,
             preferenceOverride,
@@ -1464,7 +1459,7 @@ fun TodayMenuScreen(
                     )
                 }
 
-                // Phase 143: 고급 설정(동네·AI 엔진)은 접어 둔다
+                // Phase 143: 고급 설정(AI 엔진)은 접어 둔다
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1491,17 +1486,7 @@ fun TodayMenuScreen(
                 }
                 AnimatedVisibility(visible = showAdvancedSettings) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // Phase 259: `현재 GPS` 칩을 없앴다 — 동네는 아래 칸에 직접 적는다(위치 권한을 쓰지 않음)
-                        OutlinedTextField(
-                            value = regionInput,
-                            onValueChange = { text -> updateHouseholdInputs { it.copy(regionInput = text, regionEdited = true) } },
-                            label = { Text("주변 마트 기준 동네") },
-                            placeholder = { Text("예: 서울 강남구 역삼동") },
-                            singleLine = true,
-                            shape = FreshKitchenShapes.Control,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
+                        // Phase 261: 동네 입력 칸을 없앴다(동네 기능 삭제) — 고급 설정에는 AI 엔진만 남는다
                         // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
                         AiProviderPreferenceSelector(
                             selected = providerPreference,
@@ -1550,16 +1535,10 @@ fun TodayMenuScreen(
 
 @Composable
 private fun RecommendationMetaHeader(rec: MenuRecommendation) {
-    val requesterPrefix = rec.requestedByNickname
-        ?.takeIf { it.isNotBlank() }
-        ?.let { "${it}님이 받은 추천 · " }
-        ?: ""
+    // Phase 261: 동네(지역) 표시를 없앴다 — 보여 줄 글이 없으면 줄 자체를 그리지 않는다
+    val text = RecommendationMetaLine.text(rec.requestedByNickname, rec.fridgeOnly) ?: return
     Text(
-        text = if (rec.fridgeOnly) {
-            "${requesterPrefix}냉장고 재료 전용"
-        } else {
-            "${requesterPrefix}${rec.resolvedRegion}"
-        },
+        text = text,
         style = MaterialTheme.typography.labelMedium,
         color = FreshKitchenColors.TextMuted,
         maxLines = 1,
@@ -2257,7 +2236,7 @@ private fun MissingIngredientRow(
                 if (ingredient.nearbyMartOptions.isNotEmpty()) {
                     PriceOptionGroup(
                         icon = Icons.Outlined.Storefront,
-                        label = "주변 마트 · 편의점",
+                        label = "마트 · 편의점",
                         tint = FreshKitchenColors.TextSecondary,
                         options = ingredient.nearbyMartOptions,
                         onOpenUrl = onOpenUrl,

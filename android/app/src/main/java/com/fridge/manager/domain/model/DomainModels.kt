@@ -12,8 +12,6 @@ data class HouseholdInfo(
     val id: Long,
     val name: String,
     val role: String,
-    val regionName: String? = null,
-    val preferredMarts: String? = null,
 )
 
 data class HouseholdCategory(
@@ -303,7 +301,6 @@ data class MenuRecommendation(
     val progressStage: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null,
-    val resolvedRegion: String,
     val menus: List<RecommendedMenu>,
     val createdAt: String,
     // Phase 23 확장 필드

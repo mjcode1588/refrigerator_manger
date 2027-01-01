@@ -54,11 +54,12 @@ class Phase259PoliciesTest {
     @Test
     fun `추천 요청 본문에 위도 경도가 없다`() {
         val body = Json.encodeToString(
-            MenuRecommendationRequestDto(servings = 3, stylePreference = "얼큰하게", regionOverride = "서울 강남구"),
+            MenuRecommendationRequestDto(servings = 3, stylePreference = "얼큰하게"),
         )
         assertFalse(body, body.contains("latitude"))
         assertFalse(body, body.contains("longitude"))
-        assertTrue(body, body.contains("\"region_override\":\"서울 강남구\""))
+        // Phase 261: 동네도 보내지 않는다
+        assertFalse(body, body.contains("region"))
     }
 
     @Test

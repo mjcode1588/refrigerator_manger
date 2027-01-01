@@ -1,12 +1,11 @@
 package com.fridge.manager.ui.main
 
-import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.item.ConsumePresets
 
 /**
  * Phase 136: 두 기기 동시 수정 — 편집 창은 처음 열었을 때의 값과 다른 칸만 보낸다.
- * 다른 가족이 그사이 바꾼 칸(이름·유형·부모·아이콘·색·지역·마트)을 이 기기의 오래된 값으로 되돌리지 않는다.
+ * 다른 가족이 그사이 바꾼 칸(이름·유형·부모·아이콘·색)을 이 기기의 오래된 값으로 되돌리지 않는다.
  */
 
 /** 보관 장소 편집 창의 값. [icon] 은 `null` = 기본(유형 따라). */
@@ -67,39 +66,6 @@ data class CategoryEditChanges(
                 name = name.takeIf { it.isNotEmpty() && it != initial.name.trim() },
                 icon = icon.takeIf { !it.equals(clean(initial.icon), ignoreCase = true) },
                 colorHex = color.takeIf { !it.equals(clean(initial.colorHex), ignoreCase = true) },
-            )
-        }
-    }
-}
-
-/**
- * 동네·단골 마트 설정에서 바뀐 칸. `null` = 그대로(보내지 않음), `""` = 지움, 그 밖 = 새 값(앞뒤 공백 제거).
- * 서버에는 `partial = true` 로 보낸다([toRequest]) — 구버전 서버 규칙(빠진 칸은 지움)과 구분.
- */
-data class LocationSettingsChanges(
-    val regionName: String?,
-    val preferredMarts: String?,
-) {
-    fun toRequest(): UpdateHouseholdLocationRequest = UpdateHouseholdLocationRequest(
-        regionName = regionName?.trim(),
-        preferredMarts = preferredMarts?.trim(),
-        partial = true,
-    )
-
-    companion object {
-        fun of(
-            initialRegion: String?,
-            initialMarts: String?,
-            region: String,
-            marts: String,
-        ): LocationSettingsChanges {
-            fun changed(before: String?, after: String): String? {
-                val a = after.trim()
-                return a.takeIf { it != before.orEmpty().trim() }
-            }
-            return LocationSettingsChanges(
-                regionName = changed(initialRegion, region),
-                preferredMarts = changed(initialMarts, marts),
             )
         }
     }

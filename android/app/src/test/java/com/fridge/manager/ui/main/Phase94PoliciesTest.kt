@@ -135,7 +135,6 @@ class Phase94PoliciesTest {
         householdId = 1L,
         modelName = "m",
         status = status,
-        resolvedRegion = "서울",
         menus = emptyList(),
         createdAt = "2026-12-15T00:00:00Z",
     )

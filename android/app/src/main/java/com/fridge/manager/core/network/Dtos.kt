@@ -111,18 +111,11 @@ data class JoinHouseholdRequest(
 )
 
 @Serializable
-data class UpdateHouseholdLocationRequest(
-    @SerialName("region_name") val regionName: String? = null,
-    @SerialName("preferred_marts") val preferredMarts: String? = null,
-    /** Phase 136: `true` 면 보낸 칸만 바꾼다(빠진 칸 그대로, `""` 는 지움). 기본값이라 `false` 는 보내지 않는다. */
-    val partial: Boolean = false,
-)
-
-@Serializable
 data class HouseholdDto(
     val id: Long,
     val name: String,
     val role: String,
+    // Phase 261: 동네 기능을 없앴다 — 서버가 아직 보내는 값이라 읽기만 하고(없어도 됨) 화면에서는 쓰지 않는다
     @SerialName("region_name") val regionName: String? = null,
     @SerialName("preferred_marts") val preferredMarts: String? = null,
     @SerialName("created_at") val createdAt: String,
@@ -446,7 +439,7 @@ data class MenuRecommendationRequestDto(
     // Phase 24: "auto" | "openai_bulk" | "gemini_free" | "balanced_premium" (null이면 서버 routing_strategy 사용)
     @SerialName("provider_preference") val providerPreference: String? = null,
     // Phase 259: `latitude`·`longitude` 는 보내지 않는다(서버도 쓰지 않음 — 없으면 null 로 읽는다)
-    @SerialName("region_override") val regionOverride: String? = null,
+    // Phase 261: 동네 기능을 없앴다 — `region_override` 도 보내지 않는다
 )
 
 @Serializable
@@ -654,7 +647,8 @@ data class MenuRecommendationDto(
     @SerialName("progress_stage") val progressStage: String? = null,
     @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_message") val errorMessage: String? = null,
-    @SerialName("resolved_region") val resolvedRegion: String,
+    // Phase 261: 동네 기능을 없앴다 — 서버가 아직 보내는 값이라 읽기만 하고(없어도 됨) 화면에서는 쓰지 않는다
+    @SerialName("resolved_region") val resolvedRegion: String? = null,
     @SerialName("fridge_only") val fridgeOnly: Boolean? = null,
     @SerialName("selected_item_ids") val selectedItemIds: List<Long>? = null,
     @SerialName("selected_item_names") val selectedItemNames: List<String>? = null,

@@ -27,8 +27,6 @@ object ValidationErrorMessages {
         "email" to "이메일",
         "refresh_token" to "로그인 정보",
         "name" to "이름",
-        "region_name" to "동네",
-        "preferred_marts" to "선호 마트",
         "code" to "초대 코드",
         "expires_in_hours" to "유효 시간",
         "max_uses" to "사용 횟수",

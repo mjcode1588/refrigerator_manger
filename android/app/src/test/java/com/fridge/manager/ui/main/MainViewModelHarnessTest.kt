@@ -268,7 +268,6 @@ class MainViewModelHarnessTest {
             maxCookMinutes = null,
             stylePreference = null,
             prioritizeExpiring = true,
-            regionOverride = null,
             excludeIngredients = exclude,
         )
     }

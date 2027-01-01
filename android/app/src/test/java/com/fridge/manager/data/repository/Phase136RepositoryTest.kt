@@ -11,7 +11,6 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.di.AppModule
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.UpdateItemRequest
-import com.fridge.manager.ui.main.LocationSettingsChanges
 import com.fridge.manager.ui.main.MinusConsumeAmount
 import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
@@ -191,18 +190,5 @@ class Phase136RepositoryTest {
         val status = repository.consumeItem(hh, 1, amount = MinusConsumeAmount.of(1.0))
         assertEquals("ACTIVE", status)
         assertEquals(1.0, sent.single().getValue("amount").jsonPrimitive.double, 0.0)
-    }
-
-    @Test
-    fun locationSettingsSendsChangedFieldsWithPartialFlag(): Unit = runBlocking {
-        val sent = mutableListOf<JsonObject>()
-        routes["PATCH /households/1/location-settings"] = { req ->
-            sent += bodyOf(req)
-            ok("""{"id":1,"name":"우리집","role":"MEMBER","region_name":"서울","preferred_marts":"쿠팡","created_at":"2026-12-15T00:00:00Z"}""")
-        }
-        val changes = LocationSettingsChanges.of("서울", "이마트", "서울", "쿠팡")
-        val info = repository.updateHouseholdLocationSettings(hh, changes.regionName, changes.preferredMarts)
-        assertEquals("쿠팡", info.preferredMarts)
-        assertEquals(setOf("preferred_marts", "partial"), sent.single().keys)
     }
 }

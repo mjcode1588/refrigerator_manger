@@ -142,7 +142,6 @@ class Phase138PoliciesTest {
         householdId = hh,
         modelName = "m",
         status = status,
-        resolvedRegion = "서울",
         menus = emptyList(),
         createdAt = createdAt,
     )

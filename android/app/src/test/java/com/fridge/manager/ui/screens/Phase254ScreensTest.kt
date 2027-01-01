@@ -396,7 +396,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
                     apiKeyConfigured = true, daisoMcpEnabled = false, dailyLimit = 3, usedToday = 1, remainingToday = 2,
                 ),
                 activeItems = menuItems,
-                onGenerate = { _, _, _, _, _, _, _, _, _ -> generated++ },
+                onGenerate = { _, _, _, _, _, _, _, _ -> generated++ },
                 onAddMissingToShopping = { _, _, _, _ -> },
             )
         }
@@ -413,10 +413,10 @@ class Phase254ScreensTest(private val fontScale: Float) {
         val advanced = rule.onNode(hasText("고급 설정") and hasClickAction())
         advanced.performScrollTo().performClick()
         rule.waitForIdle()
-        val region = rule.onNodeWithText("주변 마트 기준 동네", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val engine = rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         apply.assertIsDisplayed()
         assertTrue(apply.getUnclippedBoundsInRoot().top >= pinnedTop - 1.dp)
-        assertTrue(region.getUnclippedBoundsInRoot().bottom <= apply.getUnclippedBoundsInRoot().top)
+        assertTrue(engine.getUnclippedBoundsInRoot().bottom <= apply.getUnclippedBoundsInRoot().top)
         // 맨 위 제목까지 다시 올릴 수 있다
         rule.onNodeWithText("추천 조건 설정", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
@@ -470,7 +470,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
                 isGenerating = false,
                 activeItems = menuItems,
                 latestCompletedRecommendationId = latestCompleted(),
-                onGenerate = { _, _, _, _, _, _, _, _, _ -> },
+                onGenerate = { _, _, _, _, _, _, _, _ -> },
                 onAddMissingToShopping = { _, _, _, _ -> },
                 onLatestCompletedConsumed = onConsumed,
             )
@@ -535,7 +535,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
     }
 
     private fun recommendation(id: Long) = MenuRecommendation(
-        id = id, householdId = 1, modelName = "m", resolvedRegion = "서울",
+        id = id, householdId = 1, modelName = "m",
         menus = listOf(menu("두부김치"), menu("김치찌개"), menu("두부조림")),
         createdAt = "2026-12-30T03:00:00Z",
     )

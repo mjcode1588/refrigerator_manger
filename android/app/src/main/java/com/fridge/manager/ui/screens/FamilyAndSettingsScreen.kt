@@ -37,7 +37,6 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NoMeals
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
@@ -85,7 +84,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.clipboard.copySensitiveText
-import com.fridge.manager.ui.main.LocationSettingsChanges
 import com.fridge.manager.ui.main.NotificationHourOptions
 import com.fridge.manager.ui.main.SensitiveClipPolicy
 import com.fridge.manager.core.datastore.NotificationSettings
@@ -142,8 +140,7 @@ fun FamilyAndSettingsScreen(
     householdId: Long? = null,
     pastMonthStats: PastMonthStatsState = PastMonthStatsState.Idle,
     onLoadPastMonthStats: (month: YearMonth, force: Boolean) -> Unit = { _, _ -> },
-    regionName: String?,
-    preferredMarts: String?,
+    // Phase 261: 동네·단골 마트 인자를 없앴다(동네 기능 삭제)
     // Phase 93: 만료 시각·사용 횟수 포함. 만료되었으면 화면에서 지운다
     inviteCode: InviteCodeInfo?,
     activities: List<ActivityLogItem>,
@@ -168,9 +165,6 @@ fun FamilyAndSettingsScreen(
     isGeneratingInvite: Boolean = false,
     // Phase 93: 지금 저장된 값을 바꾸는 변환(연속 변경이 서로 덮어쓰지 않게)
     onUpdateNotificationSettings: ((NotificationSettings) -> NotificationSettings) -> Unit,
-    // Phase 93: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 시트를 닫는다
-    // Phase 136: 지역·마트는 `null` = 그대로, `""` = 지움(바뀐 칸만 보냄)
-    onUpdateLocationSettings: (String?, String?, (String?) -> Unit) -> Unit,
     // Phase 93: 바꾸지 않는 값은 `null`. 결과 콜백(성공 `null`, 실패 문구)으로 성공했을 때만 시트를 닫는다
     onUpdateProfile: (nickname: String?, householdName: String?, onResult: (String?) -> Unit) -> Unit,
     // Phase 114: 성공했을 때만 창을 닫는다. Phase 116: 결과는 콜백 대신 뷰모델의 저장 상태([saveState])로 받는다
@@ -245,7 +239,6 @@ fun FamilyAndSettingsScreen(
     var showProfileSheet by rememberSaveable { mutableStateOf(false) }
     var showLocationSheet by rememberSaveable { mutableStateOf(false) }
     var showCategorySheet by rememberSaveable { mutableStateOf(false) }
-    var showRegionSheet by rememberSaveable { mutableStateOf(false) }
     var showInviteSheet by rememberSaveable { mutableStateOf(false) }
     var showNotificationSheet by rememberSaveable { mutableStateOf(false) }
     var showActivitySheet by rememberSaveable { mutableStateOf(false) }
@@ -443,12 +436,6 @@ fun FamilyAndSettingsScreen(
                         title = "카테고리 관리",
                         meta = "${effectiveCatCount}개",
                         onClick = { showCategorySheet = true },
-                    ),
-                    SettingsMenuRowData(
-                        icon = Icons.Outlined.LocationOn,
-                        title = "동네 · 단골 마트",
-                        meta = regionName?.takeIf { it.isNotBlank() } ?: "미설정",
-                        onClick = { showRegionSheet = true },
                     ),
                 ),
             )
@@ -679,112 +666,6 @@ fun FamilyAndSettingsScreen(
                         .heightIn(min = 50.dp),
                 ) {
                     if (isSavingProfile) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("저장하는 중...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Text("저장하기", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-
-    if (showRegionSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        // Phase 93: 시트를 연 동안 입력 보존, 성공했을 때만 닫기
-        var regionInput by rememberSaveable { mutableStateOf(regionName.orEmpty()) }
-        var martsInput by rememberSaveable { mutableStateOf(preferredMarts.orEmpty()) }
-        // Phase 136: 시트를 처음 열었을 때의 값 — 바뀐 칸만 보낸다(다른 가족이 바꾼 칸을 덮지 않음)
-        val initialRegion by rememberSaveable { mutableStateOf(regionName.orEmpty()) }
-        val initialMarts by rememberSaveable { mutableStateOf(preferredMarts.orEmpty()) }
-        var isSavingRegion by remember { mutableStateOf(false) }
-        var regionError by rememberSaveable { mutableStateOf<String?>(null) }
-
-        ModalBottomSheet(
-            onDismissRequest = { showRegionSheet = false },
-            sheetState = sheetState,
-            containerColor = FreshKitchenColors.SurfaceWhite,
-            shape = FreshKitchenShapes.Sheet,
-            dragHandle = { FreshSheetDragHandle() },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // Phase 253: 입력칸만 스크롤하고 오류 문구와 저장 버튼은 아래에 고정한다
-                // (큰 글씨·키보드로 시트가 화면보다 길어지면 저장 버튼에 닿을 수 없었다)
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                Text(
-                    text = "동네 · 단골 마트 설정",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = FreshKitchenColors.TextPrimary,
-                )
-                Text(
-                    text = "오늘 메뉴 추천 시 주변 마트·편의점 가격 비교 기준으로 사용됩니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextMuted,
-                )
-                OutlinedTextField(
-                    value = regionInput,
-                    onValueChange = { regionInput = it },
-                    label = { Text("기본 동네") },
-                    placeholder = { Text("예: 서울 마포구 망원동") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = martsInput,
-                    onValueChange = { martsInput = it },
-                    label = { Text("선호 마트 (선택)") },
-                    placeholder = { Text("예: 이마트, 쿠팡, 다이소") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                }
-                regionError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Button(
-                    onClick = {
-                        if (isSavingRegion) return@Button
-                        isSavingRegion = true
-                        regionError = null
-                        val changes = LocationSettingsChanges.of(initialRegion, initialMarts, regionInput, martsInput)
-                        onUpdateLocationSettings(changes.regionName, changes.preferredMarts) { error ->
-                            isSavingRegion = false
-                            if (error == null) showRegionSheet = false else regionError = error
-                        }
-                    },
-                    enabled = !isSavingRegion,
-                    shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.Primary,
-                        contentColor = Color.White,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp),
-                ) {
-                    if (isSavingRegion) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,

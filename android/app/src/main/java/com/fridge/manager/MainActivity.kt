@@ -1233,8 +1233,6 @@ class MainActivity : ComponentActivity() {
                                             householdId = householdId,
                                             pastMonthStats = pastMonthStats,
                                             onLoadPastMonthStats = vm::loadPastMonthStats,
-                                            regionName = currentHousehold?.regionName,
-                                            preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,
                                             activities = activities,
                                             activityHistory = activityHistory,
@@ -1254,7 +1252,6 @@ class MainActivity : ComponentActivity() {
                                             onGenerateInvite = vm::generateInviteCode,
                                             isGeneratingInvite = isGeneratingInvite,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
-                                            onUpdateLocationSettings = vm::updateHouseholdLocationSettings,
                                             onUpdateProfile = vm::updateProfile,
                                             onCreateCategory = { name, icon, colorHex ->
                                                 vm.createCategory(name, icon, colorHex)

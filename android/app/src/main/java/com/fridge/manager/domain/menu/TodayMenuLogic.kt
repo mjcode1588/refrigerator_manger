@@ -298,7 +298,7 @@ object TodayMenuLogic {
         return MenuCardSummary(text, noShopping && !catalogFallback)
     }
 
-    /** 부족 재료의 가장 싼 구매처 (주변 마트 + 인터넷 쇼핑 중 가격이 있는 것, 동률이면 주변 마트 우선). */
+    /** 부족 재료의 가장 싼 구매처 (마트 + 인터넷 쇼핑 중 가격이 있는 것, 동률이면 마트 우선). */
     fun cheapestPriceOption(ingredient: MissingIngredient): PriceOption? =
         (ingredient.nearbyMartOptions + ingredient.onlineShoppingOptions)
             .filter { (it.priceKrw ?: 0) > 0 }
@@ -311,7 +311,7 @@ object TodayMenuLogic {
         return listOf(option.storeName.trim(), price).filter { it.isNotEmpty() }.joinToString(" ")
     }
 
-    /** 부족 재료 예상 금액: 주변 마트와 인터넷 쇼핑 예상 중 낮은 쪽. 둘 다 없으면 null. */
+    /** 부족 재료 예상 금액: 마트와 인터넷 쇼핑 예상 중 낮은 쪽. 둘 다 없으면 null. */
     fun estimatedMissingCost(menu: RecommendedMenu): Int? =
         listOfNotNull(menu.estimatedMissingCostNearbyKrw, menu.estimatedMissingCostOnlineKrw)
             .filter { it > 0 }

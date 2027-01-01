@@ -84,26 +84,21 @@ class Phase226PoliciesTest {
 
     @Test
     fun `exclusions stay with their household and reset on household switch`() {
-        val saved = TodayMenuHouseholdInputs(1L, listOf(3L), 9L, "서울", excludeIngredients = listOf("두부", "버섯"))
+        val saved = TodayMenuHouseholdInputs(1L, listOf(3L), 9L, excludeIngredients = listOf("두부", "버섯"))
         // 같은 가구면 유지
-        assertEquals(saved, TodayMenuHouseholdInputs.reconcile(saved, 1L, "서울", null))
-        // 지역만 바뀌어도 유지
-        assertEquals(
-            listOf("두부", "버섯"),
-            TodayMenuHouseholdInputs.reconcile(saved, 1L, "부산", null).excludeIngredients,
-        )
+        assertEquals(saved, TodayMenuHouseholdInputs.reconcile(saved, 1L, null))
         // 다른 가구로 바꾸면 비운다
         assertEquals(
             emptyList<String>(),
-            TodayMenuHouseholdInputs.reconcile(saved, 2L, "대전", 5L).excludeIngredients,
+            TodayMenuHouseholdInputs.reconcile(saved, 2L, 5L).excludeIngredients,
         )
         // 가구를 모를 때 저장한 값은 지금 가구의 값으로 이어 쓴다
         val unknownOwner = saved.copy(ownerHouseholdId = null)
         assertEquals(
             listOf("두부", "버섯"),
-            TodayMenuHouseholdInputs.reconcile(unknownOwner, 4L, "서울", null).excludeIngredients,
+            TodayMenuHouseholdInputs.reconcile(unknownOwner, 4L, null).excludeIngredients,
         )
-        assertEquals(emptyList<String>(), TodayMenuHouseholdInputs.initial(1L, "서울", null).excludeIngredients)
+        assertEquals(emptyList<String>(), TodayMenuHouseholdInputs.initial(1L, null).excludeIngredients)
     }
 
     /** Phase 227 */

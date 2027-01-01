@@ -3103,12 +3103,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - **빈 가구**: 마지막 구성원이 나가면 초대 코드만 지워지고 가구의 품목·메모·사진·추천 기록은 계속 남음(다시 들어갈 방법도 없음). 정리하려면 `households.emptied_at` 칸(마이그레이션)과 N일 뒤 지우는 주기 작업, 실수로 나간 경우를 위한 복구 수단이 필요.
   - **계정 삭제**: 운영자 명령만 있고(기록을 다른 사용자에게 넘김) 앱에서 스스로 지우는 기능이 없음. Play 정책상 계정이 있는 앱은 앱 안·웹의 삭제 경로가 필요. 비밀번호 재확인, 가구별 처리 규칙, 탈퇴한 사용자 표시(마이그레이션), 유예 기간이 필요.
 
+### Phase 261: 동네 기능 제거 (Android)
+2027-01-01 사용자 요청("동네 기능 없애"). 앱에서 동네와 관련된 입력·설정·표시를 모두 없앰. 서버 쪽은 이어서.
+- [x] **설정의 `동네 · 단골 마트` 항목과 창 제거**: 동네와 단골 마트가 한 창·한 API(`location-settings`)였으므로 함께 없앰. 앱은 이 API 를 더 부르지 않음.
+- [x] **오늘 메뉴 조건 창의 `주변 마트 기준 동네` 입력 제거**: 요청에 `region_override` 를 넣지 않음. `고급 설정`에는 `AI 엔진 선택`만 남음. 예전에 저장된 화면 상태의 동네 값은 읽을 때 무시.
+- [x] **지역 표시 제거**: 추천 머리말 `○○님이 받은 추천 · {지역}` 에서 지역을 뺌(닉네임도 냉장고 전용도 아니면 줄 자체를 그리지 않음). 지역을 보여 주던 곳은 이 한 곳뿐이었음.
+- [x] **문구**: 가격 묶음 이름 `주변 마트 · 편의점` → `마트 · 편의점`.
+- [x] 서버가 아직 보내는 값(`region_name`, `preferred_marts`, `resolved_region`)은 없어도 되게 읽기만 하고 화면에서 쓰지 않음.
+- [x] **테스트**: `testDebugUnitTest` 1360개(8개 순증 — 요청 JSON 에 지역 없음, 설정 화면·조건 창에 `동네` 글자 없음, 응답에 지역이 와도 머리말에 나오지 않음), `lintDebug`.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 261 구현(Android)** — 동네 기능 제거: 설정의 `동네 · 단골 마트`, 조건 창의 동네 입력, 추천 머리말의 지역 표시. (`FamilyAndSettingsScreen.kt`, `TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase261Policies.kt`)
 - **2027-01-01**: **Phase 260 구현** — 추천 요청의 좌표를 읽지 않음, 구성원 목록의 `email` 제거, EXIF·XMP 가 든 WebP 업로드 거부, 외부로 나가는 동네 이름을 3낱말로 줄임. (`server/src/ai/schema.rs`, `agent.rs`, `routes/households.rs`, `routes/menu_recommendations.rs`, `services/media.rs`)
 - **2027-01-01**: **Phase 259 구현(Android)** — 위치 수집 제거(`현재 GPS` 칩·권한), `AI에 보내기` 사진을 항상 다시 인코딩(EXIF 제거), 로그아웃 때 사진 임시 폴더·추천 조건 정리, 메모가 AI 에 전달된다는 안내. (`TodayMenuScreen.kt`, `AiShareFiles.kt`, `MainViewModel.kt`, `AiMenuPreferences.kt`, `AndroidManifest.xml`, `Phase259Policies.kt`)
 - **2027-01-01**: **Phase 258 구현** — 추천 요청 원문에 좌표를 저장하지 않음, 예전 기록의 좌표를 지우는 관리 명령 `scrub-location-data`(기본 미리보기, 자동 실행 없음). (`server/src/admin_scrub.rs`, `main.rs`, `ai/schema.rs`, `routes/menu_recommendations.rs`)

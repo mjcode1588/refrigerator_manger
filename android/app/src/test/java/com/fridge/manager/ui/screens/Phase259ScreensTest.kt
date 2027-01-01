@@ -50,8 +50,8 @@ class Phase259ScreensTest(private val fontScale: Float) {
     private val cold = loc(2, 1, "냉장실")
     private val milk = item(7, 2, "우유")
 
-    /** 추천 요청에 실린 값(위도·경도 인자는 없다): 동네. */
-    private val generatedRegions = mutableListOf<String?>()
+    /** 추천 요청 횟수(위도·경도·동네 인자는 없다). */
+    private var generatedCount = 0
 
     private fun setTodayMenu() {
         rule.setScaledContent(fontScale) {
@@ -65,7 +65,7 @@ class Phase259ScreensTest(private val fontScale: Float) {
                     apiKeyConfigured = true, daisoMcpEnabled = false, dailyLimit = 3, usedToday = 1, remainingToday = 2,
                 ),
                 activeItems = listOf(milk),
-                onGenerate = { _, _, _, _, region, _, _, _, _ -> generatedRegions += region },
+                onGenerate = { _, _, _, _, _, _, _, _ -> generatedCount++ },
                 onAddMissingToShopping = { _, _, _, _ -> },
             )
         }
@@ -74,7 +74,7 @@ class Phase259ScreensTest(private val fontScale: Float) {
     }
 
     @Test
-    fun conditionSheet_hasNoGpsChipAndRegionFieldStillWorks() {
+    fun conditionSheet_hasNoGpsChipOrRegionField() {
         setTodayMenu()
         rule.onNode(hasText("고급 설정") and hasClickAction()).performScrollTo().performClick()
         rule.waitForIdle()
@@ -82,14 +82,15 @@ class Phase259ScreensTest(private val fontScale: Float) {
         // 위치를 읽던 칩은 어느 상태 이름으로도 없다
         assertEquals(0, rule.onAllNodesWithText("현재 GPS", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("GPS 사용 중", useUnmergedTree = true).fetchSemanticsNodes().size)
-        // 동네는 직접 적는 칸으로 고른다 — 고급 설정의 첫 칸으로 자연스럽게 이어진다
-        val region = rule.onNodeWithText("주변 마트 기준 동네", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Phase 261: 동네 칸도 없앴다 — 고급 설정은 AI 엔진 선택으로 바로 이어진다
+        assertEquals(0, rule.onAllNodesWithText("동네", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        val engine = rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         // (칸으로 내린 뒤의 자리로 비교한다)
         val advancedBottom = rule.onNode(hasText("고급 설정") and hasClickAction()).getUnclippedBoundsInRoot().bottom
-        assertTrue(region.getUnclippedBoundsInRoot().top >= advancedBottom)
+        assertTrue(engine.getUnclippedBoundsInRoot().top >= advancedBottom)
 
         rule.onNode(hasText(MenuGenerateGate.applyButtonLabel(3, 2)) and hasClickAction()).performClick()
-        assertEquals(1, generatedRegions.size)
+        assertEquals(1, generatedCount)
     }
 
     @Test

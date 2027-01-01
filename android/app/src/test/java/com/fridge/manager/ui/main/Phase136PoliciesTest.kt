@@ -89,28 +89,6 @@ class Phase136PoliciesTest {
         assertNull(CategoryEditChanges.of(cat, cat.copy(name = "  ")).name)
     }
 
-    // ---- 동네·단골 마트 ----
-
-    @Test
-    fun settings_onlyChangedFields_partialRequest() {
-        val c = LocationSettingsChanges.of("서울 마포구", "이마트", " 서울 마포구 ", "쿠팡")
-        assertNull(c.regionName)
-        assertEquals("쿠팡", c.preferredMarts)
-        val body = encode(c.toRequest())
-        assertEquals(setOf("preferred_marts", "partial"), body.keys)
-        assertTrue(body.getValue("partial").jsonPrimitive.content.toBoolean())
-    }
-
-    @Test
-    fun settings_clearedFieldSendsEmptyString() {
-        val c = LocationSettingsChanges.of("서울 마포구", null, "  ", "")
-        assertEquals("", c.regionName)
-        assertNull(c.preferredMarts)
-        val body = encode(c.toRequest())
-        assertEquals("", body.getValue("region_name").jsonPrimitive.content)
-        assertFalse(body.containsKey("preferred_marts"))
-    }
-
     // ---- 수량 차이 ----
 
     @Test

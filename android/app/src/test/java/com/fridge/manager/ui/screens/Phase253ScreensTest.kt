@@ -414,7 +414,7 @@ class Phase253ScreensTest(private val fontScale: Float) {
                 isGenerating = generating,
                 activeItems = listOf(item(1, 2, "두부"), item(2, 2, "김치")),
                 latestCompletedRecommendationId = latestCompleted,
-                onGenerate = { _, _, _, _, _, _, _, _, _ -> },
+                onGenerate = { _, _, _, _, _, _, _, _ -> },
                 onAddMissingToShopping = { _, _, _, _ -> },
                 onLatestCompletedConsumed = {
                     consumed++
@@ -427,7 +427,7 @@ class Phase253ScreensTest(private val fontScale: Float) {
         // 추천이 끝났다: 결과가 목록의 끝에 생기고, 방금 끝난 추천으로 알려 온다
         recommendations = listOf(
             MenuRecommendation(
-                id = 5, householdId = 1, modelName = "m", resolvedRegion = "서울",
+                id = 5, householdId = 1, modelName = "m",
                 menus = listOf(fallbackMenu, fallbackMenu.copy(title = "김치찌개"), fallbackMenu.copy(title = "두부조림")),
                 createdAt = "2026-12-30T03:00:00Z",
             ),

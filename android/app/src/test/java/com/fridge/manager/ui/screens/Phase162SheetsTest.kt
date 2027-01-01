@@ -196,7 +196,7 @@ class Phase162SheetsTest(private val fontScale: Float) {
                 ),
                 activeItems = menuItems,
                 // Phase 226: 마지막 인자(이번만 뺄 재료) 추가 · Phase 259: 위도·경도 인자 제거로 9개
-                onGenerate = { servings, cook, style, expiring, _, _, fridgeOnly, _, _ ->
+                onGenerate = { servings, cook, style, expiring, _, fridgeOnly, _, _ ->
                     onStyle(style)
                     onGenerate(GenerateCall(servings, cook, expiring, fridgeOnly))
                 },
@@ -241,15 +241,15 @@ class Phase162SheetsTest(private val fontScale: Float) {
             .assertInsideScreenWidth()
         rule.onNodeWithText(avoidLine, useUnmergedTree = true).assertTextFits()
 
-        // 고급 설정: 접혀 있다가 펼치면 동네 칸, 다시 접힘
+        // 고급 설정: 접혀 있다가 펼치면 AI 엔진 선택, 다시 접힘 (Phase 261: 동네 칸은 없앴다)
         val advanced = rule.onNode(hasText("고급 설정") and hasClickAction())
         advanced.performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("주변 마트 기준 동네").assertDoesNotExist()
+        rule.onNodeWithText("AI 엔진 선택").assertDoesNotExist()
         advanced.performClick()
-        rule.onNodeWithText("주변 마트 기준 동네", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         advanced.performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("주변 마트 기준 동네").assertDoesNotExist()
+        rule.onNodeWithText("AI 엔진 선택").assertDoesNotExist()
 
         // `이 조건으로 추천받기 (오늘 2회 남음)` → 저장 조건 그대로 추천 시작
         val applyLabel = MenuGenerateGate.applyButtonLabel(3, 2)

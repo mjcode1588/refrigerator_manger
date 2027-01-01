@@ -3412,33 +3412,6 @@ class MainViewModel @Inject constructor(
         return ShoppingMoveOutcome.failure(text, mismatchId)
     }
 
-    /** Phase 93: [onResult] 로 결과를 알린다(성공 `null`, 실패면 문구). 화면은 성공했을 때만 시트를 닫는다. */
-    fun updateHouseholdLocationSettings(
-        regionName: String?,
-        preferredMarts: String?,
-        onResult: (error: String?) -> Unit = {},
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId()
-        if (hhId == null) {
-            onResult(ProfileSaveOutcome.NO_HOUSEHOLD_MESSAGE)
-            return@launch
-        }
-        runCatchingCancellable {
-            val updated = repository.updateHouseholdLocationSettings(
-                householdId = hhId,
-                regionName = regionName,
-                preferredMarts = preferredMarts,
-            )
-            _households.value = _households.value.map { if (it.id == updated.id) updated else it }
-            _message.value = "우리집 동네·선호 마트 설정을 저장했습니다."
-            onResult(null)
-        }.onFailure {
-            val text = readableError(it, "동네 설정 저장 실패")
-            _message.value = text
-            onResult(text)
-        }
-    }
-
     /**
      * Phase 186: 추천 목록을 새로 받은 뒤 정리.
      * - 기억해 둔 `진행 중` 추천이 이미 끝났으면 기억을 지운다(다음 `추천받기`가 새 조건으로 요청하도록).
@@ -3551,11 +3524,11 @@ class MainViewModel @Inject constructor(
         stylePreference: String?,
         prioritizeExpiring: Boolean,
         // Phase 259: 위도·경도 인자를 없앴다(위치를 모으지 않음)
-        regionOverride: String?,
+        // Phase 261: 동네 인자도 없앴다(동네 기능 삭제)
         selectedItemIds: List<Long> = emptyList(),
         fridgeOnly: Boolean = false,
         providerPreference: AiProviderPreference? = null,
-        // Phase 226: 이번 추천에만 뺄 재료(`exclude_ingredients`) — 화면 `onGenerate` 의 9번째 인자(Phase 259: 위도·경도 인자 제거)
+        // Phase 226: 이번 추천에만 뺄 재료(`exclude_ingredients`) — 화면 `onGenerate` 의 8번째 인자(Phase 259: 위도·경도, Phase 261: 동네 인자 제거)
         excludeIngredients: List<String> = emptyList(),
         resumeOnly: Boolean = false,
     ) {
@@ -3617,7 +3590,6 @@ class MainViewModel @Inject constructor(
                         selectedItemIds = sanitizedSelectedIds,
                         fridgeOnly = fridgeOnly,
                         providerPreference = preference.wire,
-                        regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
                     ),
                     asyncMode = true,
                 )
@@ -3842,7 +3814,6 @@ class MainViewModel @Inject constructor(
             maxCookMinutes = null,
             stylePreference = null,
             prioritizeExpiring = true,
-            regionOverride = null,
             resumeOnly = true,
         )
     }

@@ -7,7 +7,6 @@ import com.fridge.manager.core.network.ActivityLogDto
 import com.fridge.manager.ui.main.ActivityHistory
 import com.fridge.manager.ui.main.LotStaleErrors
 import com.fridge.manager.ui.main.DeleteGonePolicy
-import com.fridge.manager.ui.main.LocationSettingsChanges
 import com.fridge.manager.ui.main.QuantityDeltaRequest
 import com.fridge.manager.domain.shopping.ShoppingItemGone
 import com.fridge.manager.domain.shopping.ShoppingItemGoneException
@@ -690,8 +689,6 @@ class FridgeRepository @Inject constructor(
             id = dto.id,
             name = dto.name,
             role = dto.role,
-            regionName = dto.regionName,
-            preferredMarts = dto.preferredMarts,
         )
     }
 
@@ -1641,31 +1638,8 @@ class FridgeRepository @Inject constructor(
                 id = it.id,
                 name = it.name,
                 role = it.role,
-                regionName = it.regionName,
-                preferredMarts = it.preferredMarts,
             )
         }
-    }
-
-    /**
-     * Phase 136: 바뀐 칸만 보낸다. 각 값은 `null` = 그대로, `""` = 지움, 그 밖 = 새 값([LocationSettingsChanges]).
-     */
-    suspend fun updateHouseholdLocationSettings(
-        householdId: Long,
-        regionName: String?,
-        preferredMarts: String?,
-    ): HouseholdInfo {
-        val dto = apiService.updateHouseholdLocationSettings(
-            householdId = householdId,
-            body = LocationSettingsChanges(regionName, preferredMarts).toRequest(),
-        )
-        return HouseholdInfo(
-            id = dto.id,
-            name = dto.name,
-            role = dto.role,
-            regionName = dto.regionName,
-            preferredMarts = dto.preferredMarts,
-        )
     }
 
     suspend fun getAiMenuStatus(householdId: Long): AiMenuStatus {
@@ -1822,7 +1796,6 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
     progressStage = progressStage,
     errorCode = errorCode,
     errorMessage = errorMessage,
-    resolvedRegion = resolvedRegion,
     menus = menus.map { menu ->
         RecommendedMenu(
             title = menu.title,

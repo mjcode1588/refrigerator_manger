@@ -18,10 +18,10 @@ class Phase98SavedStateTest {
     @Test
     fun householdInputs_surviveSaverRoundTrip() {
         val values = listOf(
-            TodayMenuHouseholdInputs(7L, listOf(3L, 1L), 42L, "부산 해운대", regionEdited = true),
-            TodayMenuHouseholdInputs(null, emptyList(), null, "", regionEdited = false),
+            TodayMenuHouseholdInputs(7L, listOf(3L, 1L), 42L),
+            TodayMenuHouseholdInputs(null, emptyList(), null),
             // Phase 226: 이번만 뺄 재료도 왕복
-            TodayMenuHouseholdInputs(7L, listOf(3L), 42L, "서울", excludeIngredients = listOf("두부", "버섯")),
+            TodayMenuHouseholdInputs(7L, listOf(3L), 42L, excludeIngredients = listOf("두부", "버섯")),
         )
         for (value in values) {
             val saved = with(TodayMenuHouseholdInputs.Saver) { saverScope.save(value) }!!
@@ -30,6 +30,7 @@ class Phase98SavedStateTest {
     }
 
     // Phase 226: 예전에 저장한 값(이번만 뺄 재료 키 없음)도 그대로 복원한다
+    // Phase 261: 예전에 저장된 동네 값(`region`·`regionEdited`)은 읽지 않고 버린다
     @Test
     fun householdInputs_restoreOldBundleWithoutExclusions() {
         val old = android.os.Bundle().apply {
@@ -40,8 +41,14 @@ class Phase98SavedStateTest {
             putBoolean("regionEdited", true)
         }
         assertEquals(
-            TodayMenuHouseholdInputs(7L, listOf(3L, 1L), 42L, "부산 해운대", regionEdited = true),
+            TodayMenuHouseholdInputs(7L, listOf(3L, 1L), 42L),
             TodayMenuHouseholdInputs.Saver.restore(old),
         )
+        // 다시 저장하면 동네 키가 남지 않는다
+        val resaved = with(TodayMenuHouseholdInputs.Saver) {
+            saverScope.save(TodayMenuHouseholdInputs.Saver.restore(old)!!)
+        }!!
+        assertEquals(false, resaved.containsKey("region"))
+        assertEquals(false, resaved.containsKey("regionEdited"))
     }
 }

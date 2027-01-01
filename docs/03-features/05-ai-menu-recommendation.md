@@ -726,3 +726,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 257 — 구조화 출력에 `catalog_title`(후보 중 선택, 후보 3개 이상일 때)과 거부·시간 초과 안전장치(`AI_CATALOG_CHOICE_ENABLED`), 서버가 정하는 칸(`used_expiring_items`·`resolved_region` 등)을 모델 출력 형식에서 제거, `resolved_region` 은 좌표 없는 지역 이름만. 워커에 전달하는 환경 변수는 42개 | `llm.rs`, `agent.rs`, `dish_catalog.rs`, `menu_agent.py`, `menu_graph.py` |
 | 2027-01-01 | Phase 259 — 앱: `현재 GPS` 칩과 위치 권한 제거(서버가 좌표를 쓰지 않음), 조건 창에 AI 에 전달되는 정보 안내 | `TodayMenuScreen.kt`, `AndroidManifest.xml`, `Phase259Policies.kt` |
 | 2027-01-01 | Phase 260 — 요청의 좌표를 읽지 않음. 가격 조회·웹 검색·지시문·워커로 나가는 지역은 숫자가 든 낱말을 뺀 앞 3낱말(`coarse_region_for_third_parties`), 앱에 보이는 표시는 그대로 | `agent.rs`, `schema.rs` |
+| 2027-01-01 | Phase 261 — 앱: 동네 기능 제거(조건 창의 동네 입력, 머리말의 지역 표시), 가격 묶음 이름 `마트 · 편의점` | `TodayMenuScreen.kt`, `Phase261Policies.kt` |
